@@ -1,0 +1,20 @@
+# Replace these symbols and UTC windows with the actual recording.
+[universe]
+symbols = ["BTC_USDT", "ETH_USDT"]
+
+[splits]
+start = "2025-01-01T00:00:00Z"
+validation = "2025-01-04T00:00:00Z"
+test = "2025-01-05T00:00:00Z"
+end = "2025-01-06T00:00:00Z"
+
+[execution]
+initial_cash = "10000"
+decision_ms = 60000
+latency_ms = 100
+stale_ms = 5000
+depth = 20
+max_weight = 0.60
+deadband = 0.01
+limit_bps = "10"
+fee_bps = "10"

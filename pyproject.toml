@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dsrl"
+version = "0.1.0"
+description = "Local Deribit spot portfolio replay and PPO research"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26,<3", "pyarrow>=18,<25", "websockets>=14,<17"]
+
+[project.optional-dependencies]
+ppo = ["gymnasium>=1.0,<2", "stable-baselines3>=2.5,<3"]
+
+[project.scripts]
+dsrl = "dsrl.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dsrl*"]
