@@ -5,7 +5,7 @@ DSRL studies portfolio construction and rebalancing on Deribit spot markets. It 
 ## 1. Instrument universe and capture
 
 - Audit the existing history by instrument, date, timestamp type, feed resolution and gaps before selecting the research window.
-- Discover the spot universe with `public/get_instruments` using `currency=any` and `kind=spot`. Archive instrument metadata, including base and quote currencies, market state, tick and quantity increments, and fee assumptions. Start with a small fixed universe of books with a common quote currency.
+- Resolve an explicit, ordered list of tickers through `public/get_instruments` with `currency=any` and `kind=spot`. Archive the selected instrument metadata with the capture and use that universe for replay and PPO. Include base and quote currencies, market state, tick and quantity increments, and commission fields where available. Start with a small fixed set of books with a common quote currency.
 - Capture initial snapshots, incremental book changes and trades. Retain exchange and receive timestamps, book sequence numbers and reconnect markers. Suppress fills on books with gaps until a new snapshot restores them.
 - Start with Parquet and Zstd. Keep trades available for OHLCV aggregation. Benchmark any alternative on the same recording using bytes per event, write throughput and replay speed.
 

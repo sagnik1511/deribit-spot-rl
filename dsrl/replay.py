@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
-import json
 import math
 from pathlib import Path
 import tomllib
@@ -11,6 +10,7 @@ import tomllib
 import numpy as np
 
 from .data import read_events
+from .refdata import INSTRUMENTS_FILE, read_refdata, replay_symbols, validate_portfolio_pairs
 
 MS = 1_000_000
 D = Decimal
@@ -46,12 +46,13 @@ class Settings:
     fee_multiplier: Decimal = D(1)
 
     @classmethod
-    def load(cls, filename: Path):
+    def load(cls, filename: Path, dataset: Path):
         with filename.open("rb") as handle:
             raw = tomllib.load(handle, parse_float=Decimal)
         dates = [utc_ns(raw["splits"][key]) for key in ("start", "validation", "test", "end")]
         execution = raw["execution"]
-        symbols = tuple(raw["universe"]["symbols"])
+        configured = tuple(raw.get("universe", {}).get("symbols", ()))
+        symbols = replay_symbols(dataset, configured)
         settings = cls(
             symbols, *dates, D(execution["initial_cash"]), execution["decision_ms"],
             execution["latency_ms"], execution["stale_ms"], execution["depth"],
@@ -94,8 +95,7 @@ class Instrument:
 
 
 def load_instruments(dataset: Path, symbols: tuple[str, ...]) -> tuple[Instrument, ...]:
-    with (dataset / "instruments.json").open(encoding="utf-8") as handle:
-        source = json.load(handle, parse_float=Decimal)
+    source = read_refdata(dataset / INSTRUMENTS_FILE, parse_float=Decimal)
     metadata = {item["instrument_name"]: item for item in source["instruments"]}
     result = []
     for name in symbols:
@@ -111,10 +111,8 @@ def load_instruments(dataset: Path, symbols: tuple[str, ...]) -> tuple[Instrumen
             raise ValueError(f"Invalid increments for {name}.")
         result.append(Instrument(name, item["base_currency"], item["quote_currency"],
                                  price_tick, size_step, minimum_size))
-    bases = {instrument.base for instrument in result}
-    quotes = {instrument.quote for instrument in result}
-    if len(quotes) != 1 or bases & quotes or len(bases) != len(result):
-        raise ValueError("Use distinct base currencies and a single common quote currency.")
+    validate_portfolio_pairs([instrument.base for instrument in result],
+                             [instrument.quote for instrument in result])
     return tuple(result)
 
 

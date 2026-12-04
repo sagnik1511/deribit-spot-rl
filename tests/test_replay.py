@@ -20,7 +20,7 @@ class ReplayTests(unittest.TestCase):
         root = Path(cls.temp.name)
         cls.dataset, cls.config = root / "events", root / "replay.toml"
         create_fixture(cls.dataset, cls.config)
-        cls.settings = Settings.load(cls.config)
+        cls.settings = Settings.load(cls.config, cls.dataset)
         cls.instruments = load_instruments(cls.dataset, cls.settings.symbols)
 
     def test_gap_invalidates_until_new_snapshot(self):

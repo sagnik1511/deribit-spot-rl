@@ -42,13 +42,13 @@ The fixture is for checking mechanics. For a research run, use your actual recor
 
 ```sh
 mkdir -p data
-dsrl reference --output data/deribit-spots.json
-dsrl capture --dataset data/spot-capture --symbol BTC_USDT --symbol ETH_USDT --seconds 3600
+dsrl refdata BTC_USDT ETH_USDT --output data/spot-universe.json
+dsrl capture --refdata data/spot-universe.json --dataset data/spot-capture --seconds 3600
 dsrl candles --dataset data/spot-capture --output data/spot-candles.parquet --minutes 1
 ```
 
-Capture writes `instruments.json` and Zstd-compressed `events.parquet`. It uses native Deribit spot books and trades. Candle export uses captured trade prints and emits bars only where trades were recorded. Each capture is a separate dataset. Historical files from an existing recorder need to be converted to this event schema before replay.
+Run `dsrl reference --output data/deribit-spots.json` to discover available instrument names. The `refdata` command resolves the requested tickers against Deribit, validates that they are open native spot pairs with a common quote currency, and saves their metadata in the order you provide. Capture reads that file and archives it as `instruments.json` next to the Zstd-compressed `events.parquet`. Candle export uses captured trade prints and emits bars only where trades were recorded. Each capture is a separate dataset. Historical files from an existing recorder need to be converted to this event schema before replay.
 
-Copy `config.example.toml` and set symbols and UTC boundaries to match the recording. Each split starts with fresh books for all selected symbols and must fit inside the capture. The model directory contains one `ppo.zip` and its training metadata. Evaluation writes `summary.json`, `decisions.jsonl`, and `orders.csv`. Target weights are ordered as configured symbols followed by cash.
+Copy `config.example.toml` and set UTC boundaries to match the recording. Replay and PPO use the ticker universe archived with that dataset. Each split starts with fresh books for all selected symbols and must fit inside the capture. The model directory contains one `ppo.zip` and its training metadata. Evaluation writes `summary.json`, `decisions.jsonl`, and `orders.csv`. The summary lists tickers in portfolio order. Target weights follow that order and append cash as the last entry. Older captures with a full instrument catalog still use `[universe].symbols` in the replay config.
 
 The fill model uses delayed, immediate price-capped orders against displayed depth. Fees are a configurable flat rate charged in the quote currency. Buys reserve existing cash at submission, and inventory is valued at the latest usable midpoint. Review the execution settings before interpreting a backtest. Rule extraction, resting-order queue modeling, and the C++ live paper simulator are later milestones.

@@ -1,20 +1,19 @@
 """Public market capture and the portable event format."""
 
 import asyncio
-from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import math
 from pathlib import Path
 import time
-from urllib.request import urlopen
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-REFERENCE_URL = "https://www.deribit.com/api/v2/public/get_instruments"
+from .refdata import INSTRUMENTS_FILE, universe_symbols
+
 WEBSOCKET_URL = "wss://www.deribit.com/ws/api/v2"
 LEVEL = pa.struct([("action", pa.string()), ("price", pa.string()), ("size", pa.string())])
 EVENT_SCHEMA = pa.schema(
@@ -35,19 +34,6 @@ EVENT_SCHEMA = pa.schema(
     ],
     metadata={b"dsrl_event_format": b"1"},
 )
-
-
-def reference_data() -> dict:
-    url = f"{REFERENCE_URL}?currency=any&kind=spot&expired=false"
-    with urlopen(url, timeout=15) as response:
-        payload = json.load(response)
-    if "result" not in payload:
-        raise ValueError(f"Deribit instrument request failed: {payload}")
-    instruments = [item for item in payload["result"] if item["kind"] == "spot"]
-    return {
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "instruments": instruments,
-    }
 
 
 def write_json(path: Path, value: object) -> None:
@@ -140,7 +126,7 @@ def normalize_message(message: dict, receive_ns: int):
             }
 
 
-async def capture_events(writer: EventWriter, symbols: list[str], seconds: float) -> dict:
+async def capture_events(writer: EventWriter, symbols: tuple[str, ...], seconds: float) -> dict:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + seconds
     book_channels = [f"book.{symbol}.100ms" for symbol in symbols]
@@ -197,18 +183,12 @@ async def capture_events(writer: EventWriter, symbols: list[str], seconds: float
     return counts
 
 
-def capture(dataset: Path, symbols: list[str], seconds: float) -> dict:
-    if not math.isfinite(seconds) or seconds <= 0 or len(symbols) != len(set(symbols)):
-        raise ValueError("Use a positive capture duration and unique symbols.")
-    metadata = reference_data()
-    open_symbols = {
-        item["instrument_name"] for item in metadata["instruments"]
-        if item.get("state") == "open" and not (item.get("is_cbe_routed") or item.get("is_csr"))
-    }
-    missing = set(symbols) - open_symbols
-    if missing:
-        raise ValueError(f"Select open, Deribit-native spots: {', '.join(sorted(missing))}.")
+def capture(dataset: Path, metadata: dict, seconds: float) -> dict:
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("Use a positive capture duration.")
+    symbols = universe_symbols(metadata)
     dataset.mkdir(parents=True)
-    write_json(dataset / "instruments.json", metadata)
+    write_json(dataset / INSTRUMENTS_FILE, metadata)
     with EventWriter(dataset / "events.parquet") as writer:
-        return asyncio.run(capture_events(writer, symbols, seconds))
+        counts = asyncio.run(capture_events(writer, symbols, seconds))
+    return {"tickers": symbols, **counts}
