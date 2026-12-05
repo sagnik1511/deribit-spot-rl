@@ -8,9 +8,11 @@ import pyarrow.parquet as pq
 
 from dsrl.candles import export_candles
 from dsrl.cli import experiment_signature
-from dsrl.data import HourlyWriter, hour_partitions, maintain_hours, read_events, write_json
+from dsrl.data import (
+    EventWriter, HourlyWriter, QUOTE_SCHEMA, TRADE_SCHEMA, capture_folder, maintain_hours, read_events,
+    read_parquet_events, stream_files,
+)
 from dsrl.orderbook import Book
-from dsrl.refdata import read_refdata
 from dsrl.replay import Settings, replay_window, utc_ns
 from tests.fixture import SYMBOLS, create_fixture
 
@@ -39,27 +41,27 @@ class HourlyCaptureTests(unittest.TestCase):
     def test_rotation_at_utc_midnight_keeps_streams_separate_and_preserves_book_age(self):
         with TemporaryDirectory() as temp:
             dataset = Path(temp)
-            first = dataset / "date=2025-01-01/hour=23"
-            second = dataset / "date=2025-01-02/hour=00"
+            first = (dataset / "quote/20250101-23.parquet", dataset / "trade/20250101-23.parquet")
+            second = (dataset / "quote/20250102-00.parquet", dataset / "trade/20250102-00.parquet")
             last_quote = BOUNDARY - 2_000_000_000
-            with HourlyWriter(dataset, REFDATA) as writer:
+            with HourlyWriter(dataset, (SYMBOL,)) as writer:
                 writer.append(snapshot(last_quote))
                 writer.append(event("trade", BOUNDARY - 10, exchange_ms=last_quote // 1_000_000,
                                     trade_id="test", price="101", size="0.2"))
                 writer.append(event("change", BOUNDARY + 100, previous_id=10, change_id=11,
                                     bids=[], asks=[{"action": "change", "price": "101", "size": "4"}]))
-                self.assertEqual(hour_partitions(dataset), (first,))
-                self.assertTrue((second.with_suffix(".partial") / "instruments.json").is_file())
+                self.assertEqual(stream_files(dataset), (first,))
+                self.assertTrue(all(path.with_suffix(".partial").is_file() for path in second))
                 writer.append(event("end", BOUNDARY + 1_000))
-            self.assertEqual(hour_partitions(dataset), (first, second))
-            self.assertEqual(hour_partitions(dataset, BOUNDARY), (first,))
+            self.assertEqual(stream_files(dataset), (first, second))
+            self.assertEqual(stream_files(dataset, BOUNDARY), (first,))
             self.assertEqual([row["kind"] for row in read_events(dataset, stream="quotes")],
                              ["snapshot", "end", "snapshot", "change", "end"])
             trades = list(read_events(dataset, stream="trades"))
             self.assertEqual([row["trade_id"] for row in trades], ["test"])
-            self.assertEqual(pq.ParquetFile(second / "trades.parquet").metadata.num_rows, 0)
+            self.assertEqual(pq.ParquetFile(second[1]).metadata.num_rows, 0)
 
-            rows = list(read_events(second, stream="quotes"))
+            rows = list(read_parquet_events((second[0],), "quotes"))
             self.assertEqual(rows[0]["book_updated_ns"], last_quote)
             book = Book()
             book.apply(rows[0])
@@ -74,11 +76,9 @@ class HourlyCaptureTests(unittest.TestCase):
             hourly = root / "hourly"
             config = root / "config.toml"
             create_fixture(legacy, config)
-            metadata = read_refdata(legacy / "instruments.json")
             hourly.mkdir()
-            write_json(hourly / "instruments.json", metadata)
             settings = Settings.load(config, legacy, SYMBOLS)
-            with HourlyWriter(hourly, metadata) as writer:
+            with HourlyWriter(hourly, SYMBOLS) as writer:
                 for row in read_events(legacy):
                     writer.append(row)
             baseline = replay_window(legacy, settings, "test")
@@ -93,14 +93,37 @@ class HourlyCaptureTests(unittest.TestCase):
             dataset = Path(temp)
             config = dataset / "scope.toml"
             config.write_text("[splits]\n")
-            write_json(dataset / "instruments.json", REFDATA)
-            with HourlyWriter(dataset, REFDATA) as writer:
+            with HourlyWriter(dataset, (SYMBOL,)) as writer:
                 writer.append(snapshot(BOUNDARY - 1_000))
                 writer.advance(BOUNDARY)
-                signature = experiment_signature(dataset, config, BOUNDARY)
+                signature = experiment_signature(dataset, config, BOUNDARY, refdata_hash="frozen")
                 writer.append(event("end", BOUNDARY + 1_000))
-            self.assertEqual(experiment_signature(dataset, config, BOUNDARY), signature)
-            self.assertNotEqual(experiment_signature(dataset, config, BOUNDARY + 2_000), signature)
+            self.assertEqual(experiment_signature(dataset, config, BOUNDARY, refdata_hash="frozen"),
+                             signature)
+            self.assertNotEqual(experiment_signature(dataset, config, BOUNDARY + 2_000,
+                                                     refdata_hash="frozen"), signature)
+
+    def test_previous_hourly_files_are_still_readable(self):
+        with TemporaryDirectory() as temp:
+            dataset = Path(temp)
+            hour = dataset / "date=2025-01-01/hour=23"
+            hour.mkdir(parents=True)
+            with EventWriter(hour / "quotes.parquet", schema=QUOTE_SCHEMA) as writer:
+                writer.append(snapshot(BOUNDARY - 1_000))
+            with EventWriter(hour / "trades.parquet", schema=TRADE_SCHEMA):
+                pass
+            self.assertEqual(next(read_events(dataset, stream="quotes"))["symbol"], SYMBOL)
+            self.assertEqual(list(read_events(dataset, stream="trades")), [])
+
+    def test_unpaired_hours_are_ignored(self):
+        with TemporaryDirectory() as temp:
+            dataset = capture_folder(Path(temp), BOUNDARY)
+            with HourlyWriter(dataset, (SYMBOL,)) as writer:
+                writer.append(snapshot(BOUNDARY))
+            quote, trade = stream_files(dataset)[0]
+            self.assertTrue(trade.is_file())
+            quote.unlink()
+            self.assertEqual(stream_files(dataset), ())
 
 
 class HourlyMaintenanceTests(unittest.IsolatedAsyncioTestCase):
@@ -116,7 +139,7 @@ class HourlyMaintenanceTests(unittest.IsolatedAsyncioTestCase):
                 refreshed.set()
                 return result
 
-            with HourlyWriter(dataset, REFDATA, refresh) as writer:
+            with HourlyWriter(dataset, (SYMBOL,), refresh) as writer:
                 writer.append(snapshot(BOUNDARY - 1_000))
                 with (patch("dsrl.data.time.time_ns", return_value=BOUNDARY),
                       patch("dsrl.data.asyncio.to_thread", side_effect=run_once)):
@@ -126,7 +149,6 @@ class HourlyMaintenanceTests(unittest.IsolatedAsyncioTestCase):
                         refresh.assert_called_once_with()
                         self.assertEqual(writer.refdata_refreshes, 1)
                         self.assertEqual(writer.partitions, 1)
-                        self.assertEqual(writer.metadata, fresh)
                     finally:
                         task.cancel()
                         await asyncio.gather(task, return_exceptions=True)

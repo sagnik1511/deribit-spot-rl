@@ -3,15 +3,18 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
+import json
 import math
 from pathlib import Path
 import tomllib
 
 import numpy as np
 
-from .data import read_events
+from .data import capture_started_at, read_events
 from .orderbook import Book, Quote
-from .refdata import INSTRUMENTS_FILE, read_refdata, replay_symbols, validate_portfolio_pairs
+from .refdata import INSTRUMENTS_FILE, replay_symbols, select_instruments, validate_portfolio_pairs
+from .refdata_store import query_refdata
 
 MS = 1_000_000
 D = Decimal
@@ -94,19 +97,32 @@ class Instrument:
     minimum_size: Decimal
 
 
-def load_instruments(dataset: Path, symbols: tuple[str, ...]) -> tuple[Instrument, ...]:
-    source = read_refdata(dataset / INSTRUMENTS_FILE, parse_float=Decimal)
-    metadata = {item["instrument_name"]: item for item in source["instruments"]}
+def replay_reference(dataset: Path, symbols: tuple[str, ...]) -> tuple[list[dict], str]:
+    archive = dataset / INSTRUMENTS_FILE
+    if archive.is_file():
+        raw = archive.read_bytes()
+        source = json.loads(raw, parse_float=Decimal)
+        return select_instruments(source, symbols), hashlib.sha256(raw).hexdigest()
+
+    started = capture_started_at(dataset)
+    source, _ = query_refdata(started)
+    try:
+        selected = select_instruments(source, symbols)
+    except ValueError as exc:
+        raise ValueError(f"MongoDB refdata at capture start {started.isoformat()}: {exc}") from exc
+    raw = json.dumps(selected, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return selected, hashlib.sha256(raw).hexdigest()
+
+
+def instrument_specs(metadata: list[dict]) -> tuple[Instrument, ...]:
     result = []
-    for name in symbols:
-        if name not in metadata:
-            raise ValueError(f"Missing reference data for {name}.")
-        item = metadata[name]
+    for item in metadata:
+        name = item["instrument_name"]
         if item["kind"] != "spot" or item.get("tick_size_steps"):
             raise ValueError(f"{name} needs spot metadata with a constant price tick.")
-        price_tick = D(item["tick_size"])
-        minimum_size = D(item["min_trade_amount"])
-        size_step = D(item.get("quantity_step", minimum_size))
+        price_tick = D(str(item["tick_size"]))
+        minimum_size = D(str(item["min_trade_amount"]))
+        size_step = D(str(item.get("quantity_step", minimum_size)))
         if not all(value.is_finite() and value > 0 for value in (price_tick, size_step, minimum_size)):
             raise ValueError(f"Invalid increments for {name}.")
         result.append(Instrument(name, item["base_currency"], item["quote_currency"],
@@ -114,6 +130,11 @@ def load_instruments(dataset: Path, symbols: tuple[str, ...]) -> tuple[Instrumen
     validate_portfolio_pairs([instrument.base for instrument in result],
                              [instrument.quote for instrument in result])
     return tuple(result)
+
+
+def load_instruments(dataset: Path, symbols: tuple[str, ...]) -> tuple[Instrument, ...]:
+    metadata, _ = replay_reference(dataset, symbols)
+    return instrument_specs(metadata)
 
 
 @dataclass(frozen=True)

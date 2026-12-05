@@ -6,10 +6,11 @@ import unittest
 from unittest.mock import patch
 
 from dsrl.cli import main
-from dsrl.data import capture, write_json
+from dsrl.data import capture, capture_folder, write_json
 from dsrl.refdata import (
     capture_refdata, read_refdata, replay_symbols, universe_symbols, validate_policy_symbols,
 )
+from dsrl.replay import D, instrument_specs, replay_reference, utc_ns
 
 
 def spot(ticker: str, state: str = "open", **overrides) -> dict:
@@ -56,19 +57,45 @@ class RefdataTests(unittest.TestCase):
             with self.subTest(tickers=tickers), self.assertRaisesRegex(ValueError, message):
                 capture_refdata(CATALOG, tickers)
 
-    def test_capture_archives_its_selection_and_only_requests_supported_trades(self):
+    def test_capture_archives_only_market_streams_under_a_timestamped_run(self):
         tickers = ("BTC_USDC", "ETH_USDT", "BTC_USDT")
         universe = capture_refdata(CATALOG, list(tickers))
         with TemporaryDirectory() as root:
-            dataset = Path(root) / "capture"
-            with patch("dsrl.data.capture_events", return_value={"snapshot": 3}) as collect:
-                result = capture(dataset, universe, 1)
+            root = Path(root)
+            run_id = utc_ns("2025-01-01T00:07:00Z") + 321
+            dataset = root / "20250101-00-07" / str(run_id)
+            with (patch("dsrl.data.capture_events", return_value={"snapshot": 3}) as collect,
+                  patch("dsrl.data.time.time_ns", return_value=run_id)):
+                result = capture(root, universe, 1)
             self.assertEqual(collect.await_args.args[1:3], (tickers, ("ETH_USDT", "BTC_USDT")))
             self.assertEqual(result["tickers"], tickers)
             self.assertEqual(result["book_only_tickers"], ("BTC_USDC",))
-            self.assertEqual(read_refdata(dataset / "instruments.json"), universe)
-            self.assertEqual(replay_symbols(dataset, ["BTC_USDT", "ETH_USDT"], ()),
-                             ("BTC_USDT", "ETH_USDT"))
+            self.assertEqual(result["dataset"], str(dataset.resolve()))
+            self.assertEqual(set(entry.name for entry in dataset.iterdir()), {"trade", "quote"})
+
+    def test_replay_resolves_ordered_metadata_from_mongo_at_the_run_id(self):
+        run_id = utc_ns("2025-01-01T00:07:00.123456Z") + 789
+        tickers = ("ETH_USDT", "BTC_USDT")
+        items = [{**item, "tick_size": 0.1, "min_trade_amount": 0.0001}
+                 for item in CATALOG["instruments"][:2]]
+        with TemporaryDirectory() as root:
+            dataset = capture_folder(Path(root), run_id)
+            (dataset / "quote").mkdir(parents=True)
+            (dataset / "trade").mkdir()
+            self.assertEqual(replay_symbols(dataset, list(tickers), ()), tickers)
+            with patch("dsrl.replay.query_refdata", return_value=({"instruments": items}, {})) as query:
+                metadata, digest = replay_reference(dataset, tickers)
+                self.assertEqual(query.call_args.args[0].isoformat(), "2025-01-01T00:07:00.123456+00:00")
+                self.assertEqual(instrument_specs(metadata)[0].price_tick, D("0.1"))
+                self.assertEqual([item["instrument_name"] for item in metadata], list(tickers))
+                self.assertNotEqual(replay_reference(dataset, tickers[::-1])[1], digest)
+                with self.assertRaisesRegex(ValueError, "MongoDB refdata at capture start"):
+                    replay_reference(dataset, ("ETH_BTC",))
+
+    def test_legacy_recording_still_checks_its_archived_tickers(self):
+        with TemporaryDirectory() as root:
+            dataset = Path(root)
+            write_json(dataset / "instruments.json", capture_refdata(CATALOG, ["BTC_USDT"]))
             with self.assertRaisesRegex(ValueError, "missing from the instrument metadata"):
                 replay_symbols(dataset, ["ETH_BTC"], ())
 

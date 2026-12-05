@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import heapq
 import json
@@ -17,11 +17,12 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from .orderbook import Book
-from .refdata import INSTRUMENTS_FILE, capture_refdata, universe_symbols
+from .refdata import universe_symbols
 
 WEBSOCKET_URL = "wss://www.deribit.com/ws/api/v2"
 SECOND_NS = 1_000_000_000
 HOUR_NS = 3600 * SECOND_NS
+DEFAULT_CAPTURE_ROOT = Path("data/captures")
 LOGGER = logging.getLogger(__name__)
 LEVEL = pa.struct([("action", pa.string()), ("price", pa.string()), ("size", pa.string())])
 EVENT_SCHEMA = pa.schema(
@@ -104,14 +105,36 @@ def hour_folder(timestamp: int) -> Path:
     return Path(f"date={hour:%Y-%m-%d}") / f"hour={hour:%H}"
 
 
+def capture_folder(root: Path, run_id: int) -> Path:
+    minute = datetime.fromtimestamp(run_id // SECOND_NS, timezone.utc)
+    return root / f"{minute:%Y%m%d-%H-%M}" / str(run_id)
+
+
+def capture_started_at(dataset: Path) -> datetime:
+    quote = dataset / "quote"
+    trade = dataset / "trade"
+    if not (dataset.name.isascii() and dataset.name.isdecimal() and quote.is_dir() and trade.is_dir()):
+        raise ValueError("Use a capture run directory with a nanosecond ID, or a legacy dataset with instruments.json.")
+    run_id = int(dataset.name)
+    expected = capture_folder(dataset.parent.parent, run_id)
+    if dataset != expected:
+        raise ValueError("The capture's UTC minute folder does not match its run ID.")
+    seconds, nanos = divmod(run_id, SECOND_NS)
+    return datetime.fromtimestamp(seconds, timezone.utc) + timedelta(microseconds=nanos // 1000)
+
+
+def hour_filename(timestamp: int) -> str:
+    hour = datetime.fromtimestamp(timestamp // SECOND_NS, timezone.utc)
+    return f"{hour:%Y%m%d-%H}.parquet"
+
+
 class HourlyWriter:
     """Publish both streams together and carry book state across UTC hours."""
 
-    def __init__(self, root: Path, metadata: dict, refresh_refdata=None):
+    def __init__(self, root: Path, symbols: tuple[str, ...], refresh_refdata=None):
         self.root = root
-        self.metadata = metadata
         self.refresh_refdata = refresh_refdata
-        self.books = {symbol: Book() for symbol in universe_symbols(metadata)}
+        self.books = {symbol: Book() for symbol in symbols}
         self.previous_ns = -1
         self.partition_end = None
         self.partitions = 0
@@ -119,28 +142,25 @@ class HourlyWriter:
         self.refdata_errors = 0
 
     def __enter__(self):
+        (self.root / "quote").mkdir(parents=True)
+        (self.root / "trade").mkdir()
         return self
 
     def start_hour(self, timestamp: int):
+        name = hour_filename(timestamp)
+        quote = self.root / "quote" / name
+        trade = self.root / "trade" / name
+        if quote.exists() or trade.exists():
+            raise FileExistsError(f"Capture hour already exists: {name}.")
         with ExitStack() as opening:
-            self.final = self.root / hour_folder(timestamp)
-            if self.final.exists():
-                raise FileExistsError(self.final)
-            self.staged = self.final.with_suffix(".partial")
-            self.staged.mkdir(parents=True)
-            write_json(self.staged / INSTRUMENTS_FILE, self.metadata)
-            self.quotes = opening.enter_context(
-                EventWriter(self.staged / "quotes.parquet", schema=QUOTE_SCHEMA),
-            )
-            self.trades = opening.enter_context(
-                EventWriter(self.staged / "trades.parquet", schema=TRADE_SCHEMA),
-            )
+            # ExitStack closes in reverse order. Quotes become visible after trades.
+            self.quotes = opening.enter_context(EventWriter(quote, schema=QUOTE_SCHEMA))
+            self.trades = opening.enter_context(EventWriter(trade, schema=TRADE_SCHEMA))
             self.writers = opening.pop_all()
         self.partition_end = (timestamp // HOUR_NS + 1) * HOUR_NS
 
     def finish_hour(self):
         self.writers.close()
-        self.staged.rename(self.final)
         self.partitions += 1
         self.partition_end = None
 
@@ -193,6 +213,19 @@ def hour_partitions(dataset: Path, end_ns: int | None = None) -> tuple[Path, ...
     )
 
 
+def stream_files(dataset: Path, end_ns: int | None = None) -> tuple[tuple[Path, Path], ...]:
+    if (dataset / "quote").is_dir():
+        last_hour = hour_filename(end_ns - 1) if end_ns is not None else None
+        return tuple(
+            (quote, dataset / "trade" / quote.name)
+            for quote in sorted((dataset / "quote").glob("????????-[0-2][0-9].parquet"))
+            if (last_hour is None or quote.name <= last_hour)
+            and (dataset / "trade" / quote.name).is_file()
+        )
+    return tuple((hour / "quotes.parquet", hour / "trades.parquet")
+                 for hour in hour_partitions(dataset, end_ns))
+
+
 def read_parquet_events(paths: tuple[Path, ...], stream: str | None = None):
     previous_ns = -1
     for path in paths:
@@ -216,14 +249,17 @@ def read_events(dataset: Path, *, stream: str | None = None, end_ns: int | None 
     if legacy.is_file():
         yield from read_parquet_events((legacy,))
         return
-    hours = hour_partitions(dataset, end_ns)
-    if not hours:
+    pairs = stream_files(dataset, end_ns)
+    if not pairs:
         raise ValueError(f"No finalized market data hours in {dataset}.")
-    if stream is not None:
-        yield from read_parquet_events(tuple(hour / f"{stream}.parquet" for hour in hours), stream)
+    quotes = read_parquet_events(tuple(quote for quote, _ in pairs), "quotes")
+    trades = read_parquet_events(tuple(trade for _, trade in pairs), "trades")
+    if stream == "quotes":
+        yield from quotes
         return
-    quotes = read_parquet_events(tuple(hour / "quotes.parquet" for hour in hours), "quotes")
-    trades = read_parquet_events(tuple(hour / "trades.parquet" for hour in hours), "trades")
+    if stream == "trades":
+        yield from trades
+        return
     yield from heapq.merge(quotes, trades, key=lambda event: event["receive_ns"])
 
 
@@ -274,7 +310,7 @@ async def maintain_hours(writer: HourlyWriter):
         boundary = writer.partition_end
         if writer.refresh_refdata is not None:
             try:
-                writer.metadata = await asyncio.to_thread(writer.refresh_refdata)
+                await asyncio.to_thread(writer.refresh_refdata)
             except (KeyError, OSError, ValueError) as exc:
                 writer.refdata_errors += 1
                 LOGGER.warning("Hourly refdata refresh failed: %s", exc)
@@ -346,24 +382,21 @@ async def capture_events(writer: HourlyWriter, symbols: tuple[str, ...],
     return {**counts, "interrupted": interrupted, "missing_snapshots": sorted(missing)}
 
 
-def capture(dataset: Path, metadata: dict, seconds: float | None, *, refresh_catalog=None) -> dict:
+def capture(output_root: Path, metadata: dict, seconds: float | None, *, refresh_catalog=None) -> dict:
     if seconds is not None and (not math.isfinite(seconds) or seconds <= 0):
         raise ValueError("Use a positive capture duration.")
     symbols = universe_symbols(metadata)
     book_only = tuple(item["instrument_name"] for item in metadata["instruments"]
                       if item.get("is_cbe_routed") or item.get("is_csr"))
     trade_symbols = tuple(symbol for symbol in symbols if symbol not in book_only)
+    run_id = time.time_ns()
+    dataset = capture_folder(output_root, run_id)
     dataset.mkdir(parents=True)
-    write_json(dataset / INSTRUMENTS_FILE, metadata)
-    refresher = None
-    if refresh_catalog is not None:
-        def refresh_selection():
-            return capture_refdata(refresh_catalog(), list(symbols))
-
-        refresher = refresh_selection
-    with HourlyWriter(dataset, metadata, refresher) as writer:
+    LOGGER.info("Writing capture to %s", dataset.resolve())
+    with HourlyWriter(dataset, symbols, refresh_catalog) as writer:
         counts = asyncio.run(capture_events(writer, symbols, trade_symbols, seconds))
     return {
+        "dataset": str(dataset.resolve()), "run_id": str(run_id),
         "tickers": symbols, "book_only_tickers": book_only, "hours_written": writer.partitions,
         "hourly_refdata_refreshes": writer.refdata_refreshes, "refdata_errors": writer.refdata_errors,
         **counts,

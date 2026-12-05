@@ -28,10 +28,15 @@ def read_refdata(path: Path, *, parse_float=float) -> dict:
         return json.load(handle, parse_float=parse_float)
 
 
-def select_instruments(metadata: dict, tickers: list[str] | tuple[str, ...]) -> list[dict]:
-    names = [ticker.strip().upper() for ticker in tickers]
+def normalize_symbols(tickers: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    names = tuple(ticker.strip().upper() for ticker in tickers)
     if not names or "" in names or len(set(names)) != len(names):
         raise ValueError("Choose at least one ticker and list each ticker once.")
+    return names
+
+
+def select_instruments(metadata: dict, tickers: list[str] | tuple[str, ...]) -> list[dict]:
+    names = normalize_symbols(tickers)
     by_name = {item["instrument_name"]: item for item in metadata["instruments"]
                if item["kind"] == "spot"}
     unknown = [name for name in names if name not in by_name]
@@ -71,7 +76,12 @@ def validate_portfolio_pairs(bases: list[str], quotes: list[str]) -> None:
 
 def replay_symbols(dataset: Path, requested: list[str] | tuple[str, ...] | None,
                    configured: tuple[str, ...]) -> tuple[str, ...]:
-    metadata = read_refdata(dataset / INSTRUMENTS_FILE, parse_float=Decimal)
+    archive = dataset / INSTRUMENTS_FILE
+    if not archive.is_file():
+        if requested is None:
+            raise ValueError("Specify the capture's tickers with --symbol.")
+        return normalize_symbols(requested)
+    metadata = read_refdata(archive, parse_float=Decimal)
     tickers = requested
     if tickers is None:
         # Local scripts from before the CLI required explicit symbols still use these inputs.
