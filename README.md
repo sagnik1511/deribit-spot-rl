@@ -1,5 +1,7 @@
 # DSRL — Deribit Spot RL
 
+[Documentation](docs/index.md) · [Running guide](docs/running.md) · [Command reference](docs/command-reference.md)
+
 DSRL studies portfolio construction and rebalancing on Deribit spot markets. It uses public historical and live market data. Orders, fills, and portfolio balances are simulated locally.
 
 ## Portfolio and signals
