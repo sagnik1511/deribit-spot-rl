@@ -1,0 +1,14 @@
+# Run portfolio.example.toml first to produce the demo checkpoint.
+# For a different replay, copy this file within experiments/ and update the paths and window.
+
+[experiment]
+dataset = "../data/demo"
+model = "../runs/portfolio-demo/model"
+training_config = "portfolio.example.toml"
+output = "../runs/frozen-demo"
+symbols = ["AAA_USDC", "BBB_USDC"]
+policies = ["ppo", "equal-weight", "momentum"]
+
+[window]
+start = "2025-01-01T00:36:00Z"
+end = "2025-01-01T00:48:00Z"

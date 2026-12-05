@@ -16,7 +16,7 @@ flowchart TD
     M -->|As of the capture run ID| B
     B --> E["Decision, order arrival, and closing snapshots"]
     E --> L["Portfolio and fill simulator"]
-    L -->|Market features and current weights| P["PPO or a rule-based policy"]
+    L -->|Market features and current weights| P["Learned or rule-based policy"]
     P -->|Target portfolio weights| L
     L --> A["Decision log, order log, metrics"]
 ```
@@ -37,7 +37,7 @@ During training, `PortfolioEnv` feeds replay observations and rewards to Stable-
 | [`dsrl/candles.py`](../dsrl/candles.py) | Trade deduplication and exchange-clock OHLCV aggregation. |
 | [`dsrl/replay.py`](../dsrl/replay.py) | TOML settings, instrument rules, chronological replay, snapshots, and market features. |
 | [`dsrl/portfolio.py`](../dsrl/portfolio.py) | Target weights, order sizing, simulated execution, ledger, reward, baselines, and metrics. |
-| [`dsrl/learning.py`](../dsrl/learning.py) | Gymnasium environment and the CPU PPO training entry point. |
+| [`dsrl/learning.py`](../dsrl/learning.py) | Gymnasium environment and Stable-Baselines3 training entry points. |
 | [`dsrl/__main__.py`](../dsrl/__main__.py) | Dispatches `python -m dsrl` to the same parser as the installed CLI. |
 
 ## Clock and symbol contracts
@@ -45,8 +45,8 @@ During training, `PortfolioEnv` feeds replay observations and rewards to Stable-
 - `receive_ns` is the recorder's local Unix timestamp in nanoseconds. Capture partitions and replay ordering use this clock. Equal receive timestamps retain file order within each stream.
 - `exchange_ms` is the exchange timestamp in Unix milliseconds. Candle windows use this clock.
 - The UTC minute and run ID come from capture start. Replay reads MongoDB at that time, rounded down to MongoDB's refdata key precision of microseconds. The hourly refreshes preserve history for later queries.
-- The requested symbol order sets the order of feature blocks and position weights. PPO evaluation enforces the same order saved during training.
-- Capture can record pairs across quote currencies. Portfolio replay requires distinct base currencies, a single common quote currency, and a constant price tick per instrument.
+- The requested symbol order sets the order of feature blocks and position weights. Model evaluation enforces the same order saved during training.
+- Capture can record pairs across quote currencies. Portfolio replay requires distinct base currencies and a constant price tick per instrument. Mixed-quote portfolios require separate balances and fixed valuation rates in the experiment's `[cash]` table.
 
 ## Verification map
 

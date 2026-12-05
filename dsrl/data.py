@@ -273,6 +273,24 @@ def read_events(dataset: Path, *, stream: str | None = None, end_ns: int | None 
     yield from heapq.merge(quotes, trades, key=lambda event: event["receive_ns"])
 
 
+def quote_time_bounds(dataset: Path) -> tuple[int, int]:
+    legacy = dataset / "events.parquet"
+    paths = (legacy,) if legacy.is_file() else tuple(quote for quote, _ in stream_files(dataset))
+    bounds = []
+    for order, index in ((paths, 0), (reversed(paths), -1)):
+        for path in order:
+            with pq.ParquetFile(path) as file:
+                if file.metadata.num_rows == 0:
+                    continue
+                row_group = 0 if index == 0 else file.num_row_groups - 1
+                times = file.read_row_group(row_group, columns=["receive_ns"]).column("receive_ns")
+                bounds.append(times[index].as_py())
+                break
+    if len(bounds) != 2:
+        raise ValueError(f"No finalized market data hours in {dataset}.")
+    return bounds[0], bounds[1]
+
+
 def normalize_message(message: dict, receive_ns: int):
     params = message.get("params", {})
     channel = params.get("channel", "")

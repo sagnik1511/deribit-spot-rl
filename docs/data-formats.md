@@ -83,7 +83,9 @@ For current capture runs, replay reconstructs only the requested tickers from Mo
 
 | Artifact | Contents |
 | --- | --- |
-| `<model>/ppo.zip` | One Stable-Baselines3 PPO checkpoint. |
+| `<model>/<algorithm>.zip` | The selected Stable-Baselines3 checkpoint. |
+| `<model>/online.zip` | The last candidate checkpoint from episode-based training. |
+| `<model>/selection.jsonl` | Validation comparisons and promotions from episode-based training. |
 | `<model>/training.json` | Experiment signature, ordered tickers, seed, training interval count, and requested and actual timesteps. |
 | `<output>/decisions.jsonl` | One row per decision with `decision_ns`, `valuation_ns`, observation vector, target weights, holdings, cash, marked portfolio value, and reward. Target weights are null after equal-weight's single rebalance. |
 | `<output>/orders.csv` | One row per simulated order with symbol, side, decision and arrival times, requested and filled quantities, limit, VWAP, notional, fee, and status. VWAP is empty when the order receives no fill. |
@@ -91,7 +93,7 @@ For current capture runs, replay reconstructs only the requested tickers from Mo
 
 Join the decision and order logs by `decision_ns`. Several order rows can share one decision. A step can also have zero submitted orders.
 
-The experiment signature combines SHA-256 digests of market data, reference metadata, and TOML bytes. For hourly captures, the market-data digest includes both finalized streams through the configured end hour. A new run hashes the selected MongoDB records in ticker order. Legacy datasets hash the original reference JSON bytes. PPO evaluation checks this signature and the original ticker order before loading the model.
+The experiment signature combines SHA-256 digests of market data, reference metadata, and TOML bytes. For hourly captures, the market-data digest includes both finalized streams through the configured end hour. A new run hashes the selected MongoDB records in ticker order. Legacy datasets hash the original reference JSON bytes. Checkpoint evaluation checks this signature and the original ticker order before loading the model.
 
 ## Loading and memory
 

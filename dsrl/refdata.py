@@ -68,11 +68,13 @@ def universe_symbols(universe: dict) -> tuple[str, ...]:
     return names
 
 
-def validate_portfolio_pairs(bases: list[str], quotes: list[str]) -> None:
+def validate_portfolio_pairs(bases: list[str], quotes: list[str], *, mixed: bool = False) -> None:
     unique_bases = set(bases)
     unique_quotes = set(quotes)
-    if len(unique_quotes) != 1 or unique_bases & unique_quotes or len(unique_bases) != len(bases):
-        raise ValueError("Use distinct base currencies and a single common quote currency.")
+    if unique_bases & unique_quotes or len(unique_bases) != len(bases):
+        raise ValueError("Use distinct base currencies that are separate from the quote currencies.")
+    if not mixed and len(unique_quotes) != 1:
+        raise ValueError("Use a single common quote currency or configure [cash] for separate balances.")
 
 
 def replay_symbols(dataset: Path, requested: list[str] | tuple[str, ...] | None,

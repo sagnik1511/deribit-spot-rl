@@ -41,6 +41,17 @@ class RefdataTests(unittest.TestCase):
                 main()
             self.assertEqual(read_refdata(output), CATALOG)
 
+    def test_capture_cli_accepts_a_comma_separated_symbol_list(self):
+        argv = ["dsrl", "capture", "--symbols", "eth_usdt, BTC_USDT", "--seconds", "2600"]
+        with (patch("sys.argv", argv),
+              patch("dsrl.cli.query_refdata", return_value=(CATALOG, {})),
+              patch("dsrl.cli.capture", return_value={}) as record,
+              redirect_stdout(StringIO())):
+            main()
+        _, metadata, seconds = record.call_args.args
+        self.assertEqual(universe_symbols(metadata), ("ETH_USDT", "BTC_USDT"))
+        self.assertEqual(seconds, 2600)
+
     def test_capture_selection_preserves_requested_order_and_catalog_timestamp(self):
         universe = capture_refdata(CATALOG, [" eth_usdt ", "btc_usdt"])
         self.assertEqual(universe_symbols(universe), ("ETH_USDT", "BTC_USDT"))

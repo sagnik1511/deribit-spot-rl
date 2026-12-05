@@ -1,0 +1,40 @@
+# Generate the synthetic capture with:
+# python -m tests.fixture --dataset data/demo --config data/demo-replay.toml
+# Copy this template within experiments/ for a local run. Paths are relative to this file.
+
+[experiment]
+dataset = "../data/demo"
+symbols = ["AAA_USDC", "BBB_USDC"]
+alpha = "alpha-spot-portfolio-v1"
+
+[splits]
+start = "2025-01-01T00:00:00Z"
+validation = "2025-01-01T00:24:00Z"
+test = "2025-01-01T00:36:00Z"
+end = "capture_end"
+
+[training]
+episodes = 2
+seed = 42
+
+[model]
+algorithm = "ppo"
+policy = "MlpPolicy"
+device = "cpu"
+n_steps = 128
+batch_size = 64
+
+[artifacts]
+directory = "../runs/portfolio-demo"
+model_dir = "model"
+
+[execution]
+initial_cash = "1000"
+decision_ms = 60000
+latency_ms = 100
+stale_ms = 5000
+depth = 5
+max_weight = 0.60
+deadband = 0.01
+limit_bps = "10"
+fee_bps = "10"

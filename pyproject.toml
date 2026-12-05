@@ -1,15 +1,19 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "dsrl"
 version = "0.1.0"
-description = "Local Deribit spot portfolio replay and PPO research"
+description = "Local Deribit spot portfolio replay and reinforcement learning research"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<3", "pyarrow>=18,<25", "pymongo>=4.10,<5", "websockets>=14,<17"]
 
 [project.optional-dependencies]
+chdb = ["chdb>=4.5,<5"]
 ppo = ["gymnasium>=1.0,<2", "stable-baselines3>=2.5,<3"]
 
 [project.scripts]

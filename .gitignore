@@ -1,6 +1,30 @@
+# Python environments, builds, and caches
 .venv/
 __pycache__/
+*.py[cod]
 *.egg-info/
-build/
-data/
-runs/
+/build/
+/dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Local capture, database, and experiment outputs
+/data/
+/runs/
+/logs/
+/nohup.out
+/experiments/*/logs/
+/experiments/*.toml
+!/experiments/*.example.toml
+
+# Local environment, editor, and assistant files
+.env
+.env.*
+!.env.example
+.DS_Store
+/.idea/
+/.vscode/
+/AGENTS.md
+/MEMORY.md
+/PROJECT_CONTEXT.md
