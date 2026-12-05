@@ -10,11 +10,11 @@ import tomllib
 import numpy as np
 
 from .data import read_events
+from .orderbook import Book, Quote
 from .refdata import INSTRUMENTS_FILE, read_refdata, replay_symbols, validate_portfolio_pairs
 
 MS = 1_000_000
 D = Decimal
-Level = tuple[Decimal, Decimal]
 
 
 def utc_ns(timestamp: str | datetime) -> int:
@@ -117,60 +117,6 @@ def load_instruments(dataset: Path, symbols: tuple[str, ...]) -> tuple[Instrumen
 
 
 @dataclass(frozen=True)
-class Quote:
-    bids: tuple[Level, ...]
-    asks: tuple[Level, ...]
-
-
-class Book:
-    def __init__(self):
-        self.bids = {}
-        self.asks = {}
-        self.sequence = None
-        self.last_mid = None
-        self.updated_ns = -1
-
-    def invalidate(self):
-        self.sequence = None
-        self.bids.clear()
-        self.asks.clear()
-        self.updated_ns = -1
-
-    def apply(self, event: dict):
-        if event["kind"] == "snapshot":
-            self.invalidate()
-        elif self.sequence is None or event["previous_id"] != self.sequence:
-            self.invalidate()
-            return
-
-        for levels, target in ((event["bids"], self.bids), (event["asks"], self.asks)):
-            for level in levels:
-                price, size = D(level["price"]), D(level["size"])
-                action = level["action"]
-                if (not price.is_finite() or price <= 0 or not size.is_finite()
-                        or size < 0 or action not in {"new", "change", "delete"}):
-                    raise ValueError("Invalid book level.")
-                if action == "delete" or size == 0:
-                    target.pop(price, None)
-                else:
-                    target[price] = size
-        self.sequence = event["change_id"]
-        self.updated_ns = event["receive_ns"]
-
-    def view(self, now: int, stale_ns: int, depth: int) -> Quote | None:
-        if not self.bids or not self.asks or self.sequence is None:
-            return None
-        bid, ask = max(self.bids), min(self.asks)
-        if bid >= ask:
-            return None
-        self.last_mid = (bid + ask) / 2
-        if now - self.updated_ns > stale_ns:
-            return None
-        return Quote(tuple(sorted(self.bids.items(), reverse=True)[:depth]),
-                     tuple(sorted(self.asks.items())[:depth]))
-
-
-@dataclass(frozen=True)
 class Snapshot:
     at_ns: int
     quotes: tuple[Quote | None, ...]
@@ -188,7 +134,7 @@ class Interval:
 
 class MarketStream:
     def __init__(self, dataset: Path, settings: Settings):
-        self.events = iter(read_events(dataset))
+        self.events = iter(read_events(dataset, stream="quotes", end_ns=settings.end))
         self.event = next(self.events, None)
         self.books = {symbol: Book() for symbol in settings.symbols}
         self.settings = settings

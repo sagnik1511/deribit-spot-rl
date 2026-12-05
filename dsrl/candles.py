@@ -17,7 +17,7 @@ def export_candles(dataset: Path, output: Path, minutes: int) -> int:
     width_ms = minutes * 60_000
     seen = set()
     bars = {}
-    for index, event in enumerate(read_events(dataset)):
+    for index, event in enumerate(read_events(dataset, stream="trades")):
         if event["kind"] != "trade":
             continue
         symbol = event["symbol"]

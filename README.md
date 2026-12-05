@@ -55,15 +55,31 @@ mkdir -p data
 dsrl refdata
 capture_dir="data/spot-capture-$(date -u +%Y%m%dT%H%M%SZ)"
 dsrl capture --symbol BTC_USDT --symbol ETH_USDT \
-  --dataset "$capture_dir" --seconds 3600
+  --dataset "$capture_dir" --continuous
 dsrl candles --dataset "$capture_dir" --output "$capture_dir/candles.parquet" --minutes 1
 ```
+
+Use Ctrl-C to finish a continuous capture, or replace `--continuous` with `--seconds 3600` for a one-hour run. The recorder groups all selected tickers into this layout:
+
+```text
+<capture>/
+  instruments.json
+  date=2026-12-05/
+    hour=05/
+      instruments.json
+      quotes.parquet
+      trades.parquet
+```
+
+Hours follow local receipt timestamps on the UTC clock. The quote file holds L2 order-book snapshots, updates, and feed resets. The trade file holds trade prints. Both use Zstd-compressed Parquet and are published together at rollover. Ctrl-C or a completed timed run finalizes the current partial hour. A rollover carries the latest book state and its original update time into the next hour so it remains independently replayable.
 
 MongoDB stores one document per ticker in `dsrl.refdata`. The ticker is `_id`, the first complete snapshot is `init`, and later observations append only changed fields under UTC timestamp keys such as `2026-12-05T03:00:00_123456Z`. A revision has `set` for new or changed values and `unset` for removed fields. `checked_at` tracks the latest observation even when no revision is added.
 
 `dsrl refdata` refreshes the full catalog once from Deribit and assembles it from MongoDB. Add `--output <file>` to export that snapshot. For a historical observation, use `dsrl refdata --as-of <UTC-timestamp> --output <file>`. This reads MongoDB without refreshing, skips symbols first observed after the cutoff, and applies only revisions at or before it. History starts with the first stored observation for each ticker.
 
-Capture refreshes refdata once at startup, resolves its explicit tickers, and archives the selected metadata as `instruments.json` next to `events.parquet`. Replay uses that archived snapshot so a later metadata change cannot alter an existing backtest. An explicit `--refdata <file>` can supply an already exported snapshot at capture startup. Coinbase-routed instruments use the public Deribit book feed, with trade prints available for native books. Candle export emits bars where trades were recorded. Historical files from an existing recorder need to be converted to this event schema before replay.
+Capture refreshes MongoDB refdata at startup and at each UTC hour boundary while the recorder runs. The hourly refresh runs alongside the market feed. Each hour archives the selected metadata known when that hour opened. An explicit `--refdata <file>` uses that fixed snapshot for the run. Coinbase-routed instruments use the public Deribit book feed, with trade prints available for native books.
+
+Pass the capture root to replay and candle export to read all finalized hours, or pass an individual finalized hour. Replay reads quotes, and OHLCV export reads trades. Existing datasets with a single `events.parquet` still work. For an experiment on an ongoing capture, set its end time within a finalized hour.
 
 Copy `config.example.toml` and set UTC boundaries to match the recording. Pass each portfolio ticker with `--symbol` to both training and backtesting. You can select a subset of the captured tickers, using distinct base currencies and a common quote currency. Each split starts with fresh books for all selected symbols and must fit inside the capture. The model directory contains one `ppo.zip` and its training metadata. PPO backtests require the same tickers in the same order as training. Evaluation writes `summary.json`, `decisions.jsonl`, and `orders.csv`. Target weights follow the ticker order and append cash as the last entry.
 

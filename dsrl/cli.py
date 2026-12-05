@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.error import URLError
 
 from .candles import export_candles
-from .data import capture, write_json
+from .data import capture, hour_partitions, write_json
 from .portfolio import Portfolio, action_weights, baseline
 from .refdata import (
     INSTRUMENTS_FILE, capture_refdata, read_refdata, validate_policy_symbols,
@@ -19,14 +19,29 @@ from .refdata_store import parse_timestamp, query_refdata
 from .replay import D, Settings, load_instruments, replay_window
 
 
-def experiment_signature(dataset: Path, config: Path) -> dict:
-    files = {"events": dataset / "events.parquet", "instruments": dataset / INSTRUMENTS_FILE,
-             "config": config}
+def experiment_signature(dataset: Path, config: Path, end_ns: int | None = None) -> dict:
+    files = {"instruments": dataset / INSTRUMENTS_FILE, "config": config}
+    legacy = dataset / "events.parquet"
     signature = {}
     for name, path in files.items():
         with path.open("rb") as handle:
             signature[name] = hashlib.file_digest(handle, "sha256").hexdigest()
-    return signature
+    if legacy.is_file():
+        with legacy.open("rb") as handle:
+            events_hash = hashlib.file_digest(handle, "sha256").hexdigest()
+    else:
+        hours = hour_partitions(dataset, end_ns)
+        if not hours:
+            raise ValueError(f"No finalized market data hours in {dataset}.")
+        digest = hashlib.sha256()
+        for hour in hours:
+            for name in ("quotes.parquet", "trades.parquet"):
+                path = hour / name
+                digest.update(path.relative_to(dataset).as_posix().encode() + b"\0")
+                with path.open("rb") as handle:
+                    digest.update(hashlib.file_digest(handle, "sha256").digest())
+        events_hash = digest.hexdigest()
+    return {"events": events_hash, **signature}
 
 
 def training(args) -> dict:
@@ -38,7 +53,7 @@ def training(args) -> dict:
     settings = Settings.load(args.config, args.dataset, args.symbol)
     instruments = load_instruments(args.dataset, settings.symbols)
     steps = replay_window(args.dataset, settings, "train")
-    signature = experiment_signature(args.dataset, args.config)
+    signature = experiment_signature(args.dataset, args.config, settings.end)
     model_dir.mkdir(parents=True)
     model = train(PortfolioEnv(steps, instruments, settings), args.timesteps, args.seed)
     model.save(model_dir / "ppo.zip")
@@ -54,7 +69,7 @@ def backtest(args) -> dict:
     settings = replace(settings, fee_multiplier=args.fee_multiplier,
                        latency_ms=round(settings.latency_ms * args.latency_multiplier))
     settings.validate_execution()
-    signature = experiment_signature(args.dataset, args.config)
+    signature = experiment_signature(args.dataset, args.config, settings.end)
     model = None
     if args.policy == "ppo":
         if args.model is None:
@@ -121,7 +136,9 @@ def main() -> None:
     dumper.add_argument("--dataset", type=Path, required=True)
     dumper.add_argument("--refdata", type=Path, help="Use a saved catalog for an offline reference lookup.")
     dumper.add_argument("--symbol", action="append", required=True, help="Ticker to record. Repeat for each ticker.")
-    dumper.add_argument("--seconds", type=positive, default=D(60))
+    duration = dumper.add_mutually_exclusive_group()
+    duration.add_argument("--seconds", type=positive, default=D(60))
+    duration.add_argument("--continuous", action="store_true", help="Capture until Ctrl-C.")
     candles = commands.add_parser("candles", help="Aggregate recorded trade prints to OHLCV.")
     candles.add_argument("--dataset", type=Path, required=True)
     candles.add_argument("--output", type=Path, required=True)
@@ -153,9 +170,15 @@ def main() -> None:
                 write_json(args.output, data)
                 result["output"] = str(args.output)
         elif args.command == "capture":
-            catalog = read_refdata(args.refdata) if args.refdata else query_refdata()[0]
+            if args.refdata:
+                catalog = read_refdata(args.refdata)
+                refresh_catalog = None
+            else:
+                refresh_catalog = lambda: query_refdata()[0]
+                catalog = refresh_catalog()
             metadata = capture_refdata(catalog, args.symbol)
-            result = capture(args.dataset, metadata, float(args.seconds))
+            seconds = None if args.continuous else float(args.seconds)
+            result = capture(args.dataset, metadata, seconds, refresh_catalog=refresh_catalog)
         elif args.command == "candles":
             result = {"bars": export_candles(args.dataset, args.output, args.minutes),
                       "output": str(args.output)}
