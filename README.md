@@ -60,13 +60,14 @@ Use Ctrl-C to finish a continuous capture, or replace `--continuous` with `--sec
 
 ```text
 data/captures/20261205-05-43/<run-id>/
-  quote/
-    20261205-05.parquet
-  trade/
-    20261205-05.parquet
+  quote.parquet
+  trade.parquet
+  hour=20261205-06/
+    quote.parquet
+    trade.parquet
 ```
 
-The run folder uses the UTC start minute and the Unix start timestamp in nanoseconds. Capture prints the generated path at startup. The hour in each filename is based on local receipt times expressed in UTC. Quote files hold L2 snapshots, updates, and feed resets. Trade files hold trade prints. Both use Zstd-compressed Parquet. Readers use finalized quote/trade pairs. Ctrl-C or a completed timed run finalizes the current partial hour. Each rollover carries the latest order book and its original update time into the next quote file.
+The run folder uses the UTC start minute and the Unix start timestamp in nanoseconds. Capture prints the generated path at startup. The first hour's `quote.parquet` and `trade.parquet` sit directly under the run ID. Each later hour stores the same filenames inside a UTC `hour=YYYYMMDD-HH` folder. Quote files hold L2 snapshots, updates, and feed resets. Trade files hold trade prints. Both use Zstd-compressed Parquet. Readers use finalized quote/trade pairs. Ctrl-C or a completed timed run finalizes the current partial hour. Each rollover carries the latest order book and its original update time into the next quote file.
 
 MongoDB stores one document per ticker in `dsrl.refdata`. The ticker is `_id`, the first complete snapshot is `init`, and later observations append only changed fields under UTC timestamp keys such as `2026-12-05T03:00:00_123456Z`. A revision has `set` for new or changed values and `unset` for removed fields. `checked_at` tracks the latest observation even when no revision is added.
 

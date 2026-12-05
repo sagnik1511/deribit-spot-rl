@@ -111,9 +111,7 @@ def capture_folder(root: Path, run_id: int) -> Path:
 
 
 def capture_started_at(dataset: Path) -> datetime:
-    quote = dataset / "quote"
-    trade = dataset / "trade"
-    if not (dataset.name.isascii() and dataset.name.isdecimal() and quote.is_dir() and trade.is_dir()):
+    if not (dataset.is_dir() and dataset.name.isascii() and dataset.name.isdecimal()):
         raise ValueError("Use a capture run directory with a nanosecond ID, or a legacy dataset with instruments.json.")
     run_id = int(dataset.name)
     expected = capture_folder(dataset.parent.parent, run_id)
@@ -142,16 +140,19 @@ class HourlyWriter:
         self.refdata_errors = 0
 
     def __enter__(self):
-        (self.root / "quote").mkdir(parents=True)
-        (self.root / "trade").mkdir()
+        self.root.mkdir(parents=True, exist_ok=True)
         return self
 
     def start_hour(self, timestamp: int):
-        name = hour_filename(timestamp)
-        quote = self.root / "quote" / name
-        trade = self.root / "trade" / name
+        folder = self.root
+        if self.partitions:
+            hour = Path(hour_filename(timestamp)).stem
+            folder = self.root / f"hour={hour}"
+            folder.mkdir()
+        quote = folder / "quote.parquet"
+        trade = folder / "trade.parquet"
         if quote.exists() or trade.exists():
-            raise FileExistsError(f"Capture hour already exists: {name}.")
+            raise FileExistsError(f"Capture hour already exists in {folder}.")
         with ExitStack() as opening:
             # ExitStack closes in reverse order. Quotes become visible after trades.
             self.quotes = opening.enter_context(EventWriter(quote, schema=QUOTE_SCHEMA))
@@ -214,8 +215,17 @@ def hour_partitions(dataset: Path, end_ns: int | None = None) -> tuple[Path, ...
 
 
 def stream_files(dataset: Path, end_ns: int | None = None) -> tuple[tuple[Path, Path], ...]:
+    last_hour = hour_filename(end_ns - 1) if end_ns is not None else None
+    if (dataset / "quote.parquet").exists() or (dataset / "trade.parquet").exists():
+        folders = [dataset, *sorted(dataset.glob("hour=????????-[0-2][0-9]"))]
+        return tuple(
+            (folder / "quote.parquet", folder / "trade.parquet")
+            for folder in folders
+            if (last_hour is None or folder == dataset
+                or f"{folder.name.removeprefix('hour=')}.parquet" <= last_hour)
+            and (folder / "quote.parquet").is_file() and (folder / "trade.parquet").is_file()
+        )
     if (dataset / "quote").is_dir():
-        last_hour = hour_filename(end_ns - 1) if end_ns is not None else None
         return tuple(
             (quote, dataset / "trade" / quote.name)
             for quote in sorted((dataset / "quote").glob("????????-[0-2][0-9].parquet"))

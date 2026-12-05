@@ -64,14 +64,20 @@ class RefdataTests(unittest.TestCase):
             root = Path(root)
             run_id = utc_ns("2025-01-01T00:07:00Z") + 321
             dataset = root / "20250101-00-07" / str(run_id)
-            with (patch("dsrl.data.capture_events", return_value={"snapshot": 3}) as collect,
+
+            async def record(writer, symbols, trade_symbols, duration):
+                writer.append({"kind": "reset", "receive_ns": run_id})
+                return {"snapshot": 0}
+
+            with (patch("dsrl.data.capture_events", side_effect=record) as collect,
                   patch("dsrl.data.time.time_ns", return_value=run_id)):
                 result = capture(root, universe, 1)
             self.assertEqual(collect.await_args.args[1:3], (tickers, ("ETH_USDT", "BTC_USDT")))
             self.assertEqual(result["tickers"], tickers)
             self.assertEqual(result["book_only_tickers"], ("BTC_USDC",))
             self.assertEqual(result["dataset"], str(dataset.resolve()))
-            self.assertEqual(set(entry.name for entry in dataset.iterdir()), {"trade", "quote"})
+            self.assertEqual(set(entry.name for entry in dataset.iterdir()),
+                             {"trade.parquet", "quote.parquet"})
 
     def test_replay_resolves_ordered_metadata_from_mongo_at_the_run_id(self):
         run_id = utc_ns("2025-01-01T00:07:00.123456Z") + 789
@@ -80,8 +86,7 @@ class RefdataTests(unittest.TestCase):
                  for item in CATALOG["instruments"][:2]]
         with TemporaryDirectory() as root:
             dataset = capture_folder(Path(root), run_id)
-            (dataset / "quote").mkdir(parents=True)
-            (dataset / "trade").mkdir()
+            dataset.mkdir(parents=True)
             self.assertEqual(replay_symbols(dataset, list(tickers), ()), tickers)
             with patch("dsrl.replay.query_refdata", return_value=({"instruments": items}, {})) as query:
                 metadata, digest = replay_reference(dataset, tickers)

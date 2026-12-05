@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+from shutil import copy2
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -41,8 +42,9 @@ class HourlyCaptureTests(unittest.TestCase):
     def test_rotation_at_utc_midnight_keeps_streams_separate_and_preserves_book_age(self):
         with TemporaryDirectory() as temp:
             dataset = Path(temp)
-            first = (dataset / "quote/20250101-23.parquet", dataset / "trade/20250101-23.parquet")
-            second = (dataset / "quote/20250102-00.parquet", dataset / "trade/20250102-00.parquet")
+            first = (dataset / "quote.parquet", dataset / "trade.parquet")
+            second = (dataset / "hour=20250102-00/quote.parquet",
+                      dataset / "hour=20250102-00/trade.parquet")
             last_quote = BOUNDARY - 2_000_000_000
             with HourlyWriter(dataset, (SYMBOL,)) as writer:
                 writer.append(snapshot(last_quote))
@@ -114,6 +116,21 @@ class HourlyCaptureTests(unittest.TestCase):
                 pass
             self.assertEqual(next(read_events(dataset, stream="quotes"))["symbol"], SYMBOL)
             self.assertEqual(list(read_events(dataset, stream="trades")), [])
+
+    def test_fixed_names_preserve_the_pre_rename_fingerprint(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            fixed = root / "fixed"
+            previous = root / "previous"
+            config = root / "config.toml"
+            config.write_text("[splits]\n")
+            with HourlyWriter(fixed, (SYMBOL,)) as writer:
+                writer.append(snapshot(BOUNDARY))
+            for stream in ("quote", "trade"):
+                (previous / stream).mkdir(parents=True)
+                copy2(fixed / f"{stream}.parquet", previous / stream / "20250102-00.parquet")
+            self.assertEqual(experiment_signature(fixed, config, refdata_hash="frozen"),
+                             experiment_signature(previous, config, refdata_hash="frozen"))
 
     def test_unpaired_hours_are_ignored(self):
         with TemporaryDirectory() as temp:

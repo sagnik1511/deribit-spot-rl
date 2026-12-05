@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.error import URLError
 
 from .candles import export_candles
-from .data import DEFAULT_CAPTURE_ROOT, capture, stream_files, write_json
+from .data import DEFAULT_CAPTURE_ROOT, capture, hour_filename, read_parquet_events, stream_files, write_json
 from .portfolio import Portfolio, action_weights, baseline
 from .refdata import (
     INSTRUMENTS_FILE, capture_refdata, validate_policy_symbols,
@@ -36,9 +36,17 @@ def experiment_signature(dataset: Path, config: Path, end_ns: int | None = None,
         if not hours:
             raise ValueError(f"No finalized market data hours in {dataset}.")
         digest = hashlib.sha256()
-        for hour in hours:
-            for path in hour:
-                digest.update(path.relative_to(dataset).as_posix().encode() + b"\0")
+        for quote, trade in hours:
+            if quote.name == "quote.parquet":
+                first = next(read_parquet_events((quote,), "quotes"), None)
+                if first is None:
+                    raise ValueError(f"Empty quote file: {quote}.")
+                name = hour_filename(first["receive_ns"])
+                keys = (f"quote/{name}", f"trade/{name}")
+            else:
+                keys = (quote.relative_to(dataset).as_posix(), trade.relative_to(dataset).as_posix())
+            for path, key in zip((quote, trade), keys, strict=True):
+                digest.update(key.encode() + b"\0")
                 with path.open("rb") as handle:
                     digest.update(hashlib.file_digest(handle, "sha256").digest())
         events_hash = digest.hexdigest()
