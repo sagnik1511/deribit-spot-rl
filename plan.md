@@ -5,7 +5,8 @@ DSRL studies portfolio construction and rebalancing on Deribit spot markets. It 
 ## 1. Instrument universe and capture
 
 - Audit the existing history by instrument, date, timestamp type, feed resolution and gaps before selecting the research window.
-- Fetch the full spot catalog with `public/get_instruments` using `currency=any` and `kind=spot`. Include base and quote currencies, market state, tick and quantity increments, and commission fields where available. Require explicit tickers at capture time and archive their metadata with the events.
+- Fetch the full spot catalog with `public/get_instruments` using `currency=any` and `kind=spot`. Store one MongoDB document per ticker with the initial metadata and subsequent field changes keyed by UTC observation time. Refresh once when the recorder or live simulator warms up. As-of reads reconstruct only revisions at or before their cutoff.
+- Require explicit tickers at capture time and archive their reconstructed metadata with the events. Use that snapshot in backtests so the inputs reproduce the recorded session.
 - Capture initial snapshots, incremental book changes and trades. Retain exchange and receive timestamps, book sequence numbers and reconnect markers. Suppress fills on books with gaps until a new snapshot restores them.
 - Start with Parquet and Zstd. Keep trades available for OHLCV aggregation. Benchmark any alternative on the same recording using bytes per event, write throughput and replay speed.
 

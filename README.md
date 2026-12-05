@@ -39,18 +39,31 @@ dsrl backtest "${demo_symbols[@]}" --dataset data/demo --config data/demo.toml -
 
 The fixture is for checking mechanics. For a research run, use your actual recording, select chronological splits, and inspect validation results before opening the final test window. Run the test again with `--policy momentum` for the second baseline. Use the same PPO checkpoint with `--fee-multiplier` and `--latency-multiplier` for sensitivity runs. Use a new output directory for each command.
 
-### Record public data
+### Reference data and public capture
+
+Run a MongoDB server on loopback. DSRL defaults to `mongodb://127.0.0.1:27017` and the `dsrl` database. Use `DSRL_MONGO_URI` and `DSRL_MONGO_DATABASE` for a different instance.
+
+If using the project-local MongoDB install, restart it from the project directory with:
+
+```sh
+data/mongodb/mongod --bind_ip 127.0.0.1 --port 27017 --dbpath data/mongodb/db \
+  --logpath data/mongodb/mongod.log --logappend --wiredTigerCacheSizeGB 0.25 --fork
+```
 
 ```sh
 mkdir -p data
-dsrl refdata --output data/spot-catalog.json
+dsrl refdata
 capture_dir="data/spot-capture-$(date -u +%Y%m%dT%H%M%SZ)"
-dsrl capture --refdata data/spot-catalog.json --symbol BTC_USDT --symbol ETH_USDT \
+dsrl capture --symbol BTC_USDT --symbol ETH_USDT \
   --dataset "$capture_dir" --seconds 3600
 dsrl candles --dataset "$capture_dir" --output "$capture_dir/candles.parquet" --minutes 1
 ```
 
-Refdata saves all spot instruments returned by Deribit, including their trading state. Capture requires one `--symbol` per ticker to record and checks that each is open in the supplied catalog. It archives the selected metadata as `instruments.json` next to the Zstd-compressed `events.parquet`. Coinbase-routed instruments use the public Deribit book feed for capture, with trade prints available for native books. Candle export emits bars where trades were recorded. Historical files from an existing recorder need to be converted to this event schema before replay.
+MongoDB stores one document per ticker in `dsrl.refdata`. The ticker is `_id`, the first complete snapshot is `init`, and later observations append only changed fields under UTC timestamp keys such as `2026-12-05T03:00:00_123456Z`. A revision has `set` for new or changed values and `unset` for removed fields. `checked_at` tracks the latest observation even when no revision is added.
+
+`dsrl refdata` refreshes the full catalog once from Deribit and assembles it from MongoDB. Add `--output <file>` to export that snapshot. For a historical observation, use `dsrl refdata --as-of <UTC-timestamp> --output <file>`. This reads MongoDB without refreshing, skips symbols first observed after the cutoff, and applies only revisions at or before it. History starts with the first stored observation for each ticker.
+
+Capture refreshes refdata once at startup, resolves its explicit tickers, and archives the selected metadata as `instruments.json` next to `events.parquet`. Replay uses that archived snapshot so a later metadata change cannot alter an existing backtest. An explicit `--refdata <file>` can supply an already exported snapshot at capture startup. Coinbase-routed instruments use the public Deribit book feed, with trade prints available for native books. Candle export emits bars where trades were recorded. Historical files from an existing recorder need to be converted to this event schema before replay.
 
 Copy `config.example.toml` and set UTC boundaries to match the recording. Pass each portfolio ticker with `--symbol` to both training and backtesting. You can select a subset of the captured tickers, using distinct base currencies and a common quote currency. Each split starts with fresh books for all selected symbols and must fit inside the capture. The model directory contains one `ppo.zip` and its training metadata. PPO backtests require the same tickers in the same order as training. Evaluation writes `summary.json`, `decisions.jsonl`, and `orders.csv`. Target weights follow the ticker order and append cash as the last entry.
 

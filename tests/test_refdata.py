@@ -34,7 +34,7 @@ class RefdataTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             output = Path(root) / "catalog.json"
             with (patch("sys.argv", ["dsrl", "refdata", "--output", str(output)]),
-                  patch("dsrl.cli.reference_data", return_value=CATALOG),
+                  patch("dsrl.cli.query_refdata", return_value=(CATALOG, {})),
                   redirect_stdout(StringIO())):
                 main()
             self.assertEqual(read_refdata(output), CATALOG)

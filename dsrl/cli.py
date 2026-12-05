@@ -13,8 +13,9 @@ from .candles import export_candles
 from .data import capture, write_json
 from .portfolio import Portfolio, action_weights, baseline
 from .refdata import (
-    INSTRUMENTS_FILE, capture_refdata, read_refdata, reference_data, validate_policy_symbols,
+    INSTRUMENTS_FILE, capture_refdata, read_refdata, validate_policy_symbols,
 )
+from .refdata_store import parse_timestamp, query_refdata
 from .replay import D, Settings, load_instruments, replay_window
 
 
@@ -111,11 +112,14 @@ def positive(value: str) -> D:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    refdata = commands.add_parser("refdata", aliases=["reference"], help="Save the Deribit spot catalog.")
-    refdata.add_argument("--output", type=Path, required=True)
+    refdata = commands.add_parser(
+        "refdata", aliases=["reference"], help="Refresh MongoDB refdata or query it as of a UTC time.",
+    )
+    refdata.add_argument("--output", type=Path, help="Optionally export the assembled catalog as JSON.")
+    refdata.add_argument("--as-of", type=parse_timestamp, help="Read MongoDB at this timestamp without refreshing.")
     dumper = commands.add_parser("capture", help="Record public spot books and trades into Parquet.")
     dumper.add_argument("--dataset", type=Path, required=True)
-    dumper.add_argument("--refdata", type=Path, required=True, help="Spot catalog from dsrl refdata.")
+    dumper.add_argument("--refdata", type=Path, help="Use a saved catalog for an offline reference lookup.")
     dumper.add_argument("--symbol", action="append", required=True, help="Ticker to record. Repeat for each ticker.")
     dumper.add_argument("--seconds", type=positive, default=D(60))
     candles = commands.add_parser("candles", help="Aggregate recorded trade prints to OHLCV.")
@@ -141,13 +145,15 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command in {"reference", "refdata"}:
-            if args.output.exists():
+            if args.output is not None and args.output.exists():
                 raise ValueError("Choose a new filename for the reference snapshot.")
-            data = reference_data()
-            write_json(args.output, data)
-            result = {"instruments": len(data["instruments"]), "output": str(args.output)}
+            data, updates = query_refdata(args.as_of)
+            result = {"as_of": data["fetched_at"], "instruments": len(data["instruments"]), **updates}
+            if args.output is not None:
+                write_json(args.output, data)
+                result["output"] = str(args.output)
         elif args.command == "capture":
-            catalog = read_refdata(args.refdata)
+            catalog = read_refdata(args.refdata) if args.refdata else query_refdata()[0]
             metadata = capture_refdata(catalog, args.symbol)
             result = capture(args.dataset, metadata, float(args.seconds))
         elif args.command == "candles":
