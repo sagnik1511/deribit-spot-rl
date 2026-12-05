@@ -8,6 +8,7 @@
 data/captures/
 └── YYYYMMDD-HH-MM/
     └── <run-id>/
+        ├── symbols.json
         ├── quote.parquet
         ├── trade.parquet
         └── hour=YYYYMMDD-HH/
@@ -15,7 +16,9 @@ data/captures/
             └── trade.parquet
 ```
 
-The UTC minute and numeric Unix-nanosecond run ID are assigned at capture start. The root pair holds the first hour, which can be partial. Each later hour uses its own UTC hour folder within the same run. MongoDB holds the instrument history for current captures. Pass the run ID directory as the dataset.
+The UTC minute and numeric Unix-nanosecond run ID are assigned at capture start. The root pair holds the first hour, which can be partial. Each later hour uses its own UTC hour folder within the same run. Pass the run ID directory as the dataset.
+
+`symbols.json` contains a JSON array such as `["BTC_USDT", "ETH_USDT"]`. The recorder writes one list per run in capture order. Replay uses it to check the requested ticker names and still follows the order supplied in its command. MongoDB supplies instrument metadata. Recordings without a symbol list remain readable.
 
 The writer uses Zstd-compressed Parquet and batches rows. It writes an active hour to `.partial` files, finalizes the trade file first, and then finalizes the quote file. Readers discover complete pairs. A completed timed capture or Ctrl-C finalizes the last partial hour. An abrupt exit can leave incomplete files on disk.
 

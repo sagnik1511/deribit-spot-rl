@@ -21,7 +21,7 @@ flowchart TD
     L --> A["Decision log, order log, metrics"]
 ```
 
-A capture accepts an explicit ticker list and gets current metadata from MongoDB before opening the feed. MongoDB holds instrument history. The capture folder holds only market events. Replay resolves the requested tickers as of the run's start timestamp and reads finalized quote files. Candle export uses the recorded trades and works without MongoDB.
+A capture accepts an explicit ticker list and gets current metadata from MongoDB before opening the feed. The capture folder holds market events and the selected ticker names. MongoDB holds instrument history. Replay checks its requested tickers against the saved list when available, resolves the metadata as of the run's start timestamp, and reads finalized quote files. Candle export uses the recorded trades and works without MongoDB.
 
 During training, `PortfolioEnv` feeds replay observations and rewards to Stable-Baselines3. During evaluation, the CLI applies deterministic predictions from the frozen checkpoint or calls a baseline. Both paths use the same order sizing, fill, fee, and balance logic in `Portfolio`.
 

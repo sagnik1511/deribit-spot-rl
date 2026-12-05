@@ -1,5 +1,6 @@
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -57,7 +58,7 @@ class RefdataTests(unittest.TestCase):
             with self.subTest(tickers=tickers), self.assertRaisesRegex(ValueError, message):
                 capture_refdata(CATALOG, tickers)
 
-    def test_capture_archives_only_market_streams_under_a_timestamped_run(self):
+    def test_capture_archives_streams_and_symbol_names_under_a_timestamped_run(self):
         tickers = ("BTC_USDC", "ETH_USDT", "BTC_USDT")
         universe = capture_refdata(CATALOG, list(tickers))
         with TemporaryDirectory() as root:
@@ -77,7 +78,20 @@ class RefdataTests(unittest.TestCase):
             self.assertEqual(result["book_only_tickers"], ("BTC_USDC",))
             self.assertEqual(result["dataset"], str(dataset.resolve()))
             self.assertEqual(set(entry.name for entry in dataset.iterdir()),
-                             {"trade.parquet", "quote.parquet"})
+                             {"trade.parquet", "quote.parquet", "symbols.json"})
+            self.assertEqual(json.loads((dataset / "symbols.json").read_text()), list(tickers))
+
+    def test_replay_validates_requested_symbols_against_the_list_without_reordering(self):
+        with TemporaryDirectory() as root:
+            dataset = Path(root)
+            write_json(dataset / "symbols.json", ["BTC_USDT", "ETH_USDT"])
+            self.assertEqual(replay_symbols(dataset, ("eth_usdt", "BTC_USDT"), ()),
+                             ("ETH_USDT", "BTC_USDT"))
+            self.assertEqual(replay_symbols(dataset, ["BTC_USDT"], ()), ("BTC_USDT",))
+            with self.assertRaisesRegex(ValueError, "Tickers not listed in this capture: ETH_BTC"):
+                replay_symbols(dataset, ["BTC_USDT", "ETH_BTC"], ())
+            with self.assertRaisesRegex(ValueError, "with --symbol"):
+                replay_symbols(dataset, None, ())
 
     def test_replay_resolves_ordered_metadata_from_mongo_at_the_run_id(self):
         run_id = utc_ns("2025-01-01T00:07:00.123456Z") + 789

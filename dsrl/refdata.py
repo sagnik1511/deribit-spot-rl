@@ -8,6 +8,7 @@ from urllib.request import urlopen
 
 REFERENCE_URL = "https://www.deribit.com/api/v2/public/get_instruments"
 INSTRUMENTS_FILE = "instruments.json"
+CAPTURE_SYMBOLS_FILE = "symbols.json"
 UNIVERSE_VERSION = 1
 
 
@@ -80,7 +81,18 @@ def replay_symbols(dataset: Path, requested: list[str] | tuple[str, ...] | None,
     if not archive.is_file():
         if requested is None:
             raise ValueError("Specify the capture's tickers with --symbol.")
-        return normalize_symbols(requested)
+        names = normalize_symbols(requested)
+        manifest = dataset / CAPTURE_SYMBOLS_FILE
+        if manifest.is_file():
+            with manifest.open(encoding="utf-8") as handle:
+                captured = json.load(handle)
+            if not isinstance(captured, list) or not all(isinstance(name, str) for name in captured):
+                raise ValueError(f"Expected an array of ticker names in {manifest}.")
+            available = set(normalize_symbols(captured))
+            missing = [name for name in names if name not in available]
+            if missing:
+                raise ValueError(f"Tickers not listed in this capture: {', '.join(missing)}.")
+        return names
     metadata = read_refdata(archive, parse_float=Decimal)
     tickers = requested
     if tickers is None:

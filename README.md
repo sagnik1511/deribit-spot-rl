@@ -62,6 +62,7 @@ Use Ctrl-C to finish a continuous capture, or replace `--continuous` with `--sec
 
 ```text
 data/captures/20261205-05-43/<run-id>/
+  symbols.json
   quote.parquet
   trade.parquet
   hour=20261205-06/
@@ -75,7 +76,7 @@ MongoDB stores one document per ticker in `dsrl.refdata`. The ticker is `_id`, t
 
 `dsrl refdata` refreshes the full catalog once from Deribit and assembles it from MongoDB. Add `--output <file>` to export that snapshot. For a historical observation, use `dsrl refdata --as-of <UTC-timestamp> --output <file>`. This reads MongoDB without refreshing, skips symbols first observed after the cutoff, and applies only revisions at or before it. History starts with the first stored observation for each ticker.
 
-Capture refreshes MongoDB refdata at startup and at each UTC hour boundary while the recorder runs. The capture folders hold the market data. When replay opens a run, it uses the run ID to read the selected instruments from MongoDB as of capture start. The backtest fingerprints the resolved metadata with the input files and configuration. Coinbase-routed instruments use the public Deribit book feed, with trade prints available for native books.
+Capture refreshes MongoDB refdata at startup and at each UTC hour boundary while the recorder runs. Each run keeps the market files and a `symbols.json` array of ticker names in capture order. Replay checks the requested tickers against that list when present and uses the run ID to fetch instrument metadata from MongoDB as of capture start. The backtest fingerprints the resolved metadata with the input files and configuration. Coinbase-routed instruments use the public Deribit book feed, with trade prints available for native books.
 
 Pass the individual run directory as `--dataset` to training, backtesting, and candle export. Replay reads quotes, while OHLCV export reads trades. Older `date=/hour=` and single-file `events.parquet` datasets remain readable, and replay uses their saved `instruments.json` when available. For an experiment on an ongoing capture, set its end time within a finalized hour.
 

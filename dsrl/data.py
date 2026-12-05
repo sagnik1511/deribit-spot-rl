@@ -17,7 +17,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from .orderbook import Book
-from .refdata import universe_symbols
+from .refdata import CAPTURE_SYMBOLS_FILE, universe_symbols
 
 WEBSOCKET_URL = "wss://www.deribit.com/ws/api/v2"
 SECOND_NS = 1_000_000_000
@@ -402,6 +402,7 @@ def capture(output_root: Path, metadata: dict, seconds: float | None, *, refresh
     run_id = time.time_ns()
     dataset = capture_folder(output_root, run_id)
     dataset.mkdir(parents=True)
+    write_json(dataset / CAPTURE_SYMBOLS_FILE, symbols)
     LOGGER.info("Writing capture to %s", dataset.resolve())
     with HourlyWriter(dataset, symbols, refresh_catalog) as writer:
         counts = asyncio.run(capture_events(writer, symbols, trade_symbols, seconds))
