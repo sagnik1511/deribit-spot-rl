@@ -46,13 +46,13 @@ class Settings:
     fee_multiplier: Decimal = D(1)
 
     @classmethod
-    def load(cls, filename: Path, dataset: Path):
+    def load(cls, filename: Path, dataset: Path, symbols: list[str] | tuple[str, ...] | None = None):
         with filename.open("rb") as handle:
             raw = tomllib.load(handle, parse_float=Decimal)
         dates = [utc_ns(raw["splits"][key]) for key in ("start", "validation", "test", "end")]
         execution = raw["execution"]
         configured = tuple(raw.get("universe", {}).get("symbols", ()))
-        symbols = replay_symbols(dataset, configured)
+        symbols = replay_symbols(dataset, symbols, configured)
         settings = cls(
             symbols, *dates, D(execution["initial_cash"]), execution["decision_ms"],
             execution["latency_ms"], execution["stale_ms"], execution["depth"],

@@ -126,11 +126,12 @@ def normalize_message(message: dict, receive_ns: int):
             }
 
 
-async def capture_events(writer: EventWriter, symbols: tuple[str, ...], seconds: float) -> dict:
+async def capture_events(writer: EventWriter, symbols: tuple[str, ...],
+                         trade_symbols: tuple[str, ...], seconds: float) -> dict:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + seconds
     book_channels = [f"book.{symbol}.100ms" for symbol in symbols]
-    trade_channels = [f"trades.{symbol}.100ms" for symbol in symbols]
+    trade_channels = [f"trades.{symbol}.100ms" for symbol in trade_symbols]
     channels = book_channels + trade_channels
     counts = {"snapshot": 0, "change": 0, "trade": 0, "reset": 0, "sequence_gaps": 0}
     snapshots = set()
@@ -187,8 +188,11 @@ def capture(dataset: Path, metadata: dict, seconds: float) -> dict:
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("Use a positive capture duration.")
     symbols = universe_symbols(metadata)
+    book_only = tuple(item["instrument_name"] for item in metadata["instruments"]
+                      if item.get("is_cbe_routed") or item.get("is_csr"))
+    trade_symbols = tuple(symbol for symbol in symbols if symbol not in book_only)
     dataset.mkdir(parents=True)
     write_json(dataset / INSTRUMENTS_FILE, metadata)
     with EventWriter(dataset / "events.parquet") as writer:
-        counts = asyncio.run(capture_events(writer, symbols, seconds))
-    return {"tickers": symbols, **counts}
+        counts = asyncio.run(capture_events(writer, symbols, trade_symbols, seconds))
+    return {"tickers": symbols, "book_only_tickers": book_only, **counts}

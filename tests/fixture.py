@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dsrl.data import EventWriter, write_json
-from dsrl.refdata import define_universe
+from dsrl.refdata import capture_refdata
 from dsrl.replay import MS, utc_ns
 
 SYMBOLS = ("AAA_USDC", "BBB_USDC")
@@ -21,7 +21,7 @@ def create_fixture(dataset: Path, config: Path) -> None:
         for symbol in SYMBOLS
     ]
     catalog = {"fetched_at": START.isoformat(), "instruments": instruments}
-    write_json(dataset / "instruments.json", define_universe(catalog, list(SYMBOLS)))
+    write_json(dataset / "instruments.json", capture_refdata(catalog, list(SYMBOLS)))
     start_ns = utc_ns(START.isoformat())
     with EventWriter(dataset / "events.parquet") as writer:
         for tick in range(12 * 48 + 1):

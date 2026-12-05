@@ -12,7 +12,9 @@ from urllib.error import URLError
 from .candles import export_candles
 from .data import capture, write_json
 from .portfolio import Portfolio, action_weights, baseline
-from .refdata import INSTRUMENTS_FILE, define_universe, read_refdata, reference_data
+from .refdata import (
+    INSTRUMENTS_FILE, capture_refdata, read_refdata, reference_data, validate_policy_symbols,
+)
 from .replay import D, Settings, load_instruments, replay_window
 
 
@@ -32,7 +34,7 @@ def training(args) -> dict:
     if args.timesteps < 1:
         raise ValueError("Training timesteps must be positive.")
     model_dir = args.model
-    settings = Settings.load(args.config, args.dataset)
+    settings = Settings.load(args.config, args.dataset, args.symbol)
     instruments = load_instruments(args.dataset, settings.symbols)
     steps = replay_window(args.dataset, settings, "train")
     signature = experiment_signature(args.dataset, args.config)
@@ -47,24 +49,26 @@ def training(args) -> dict:
 
 
 def backtest(args) -> dict:
-    settings = Settings.load(args.config, args.dataset)
+    settings = Settings.load(args.config, args.dataset, args.symbol)
     settings = replace(settings, fee_multiplier=args.fee_multiplier,
                        latency_ms=round(settings.latency_ms * args.latency_multiplier))
     settings.validate_execution()
-    instruments = load_instruments(args.dataset, settings.symbols)
-    steps = replay_window(args.dataset, settings, args.split)
     signature = experiment_signature(args.dataset, args.config)
     model = None
     if args.policy == "ppo":
-        from stable_baselines3 import PPO
-
         if args.model is None:
             raise ValueError("PPO backtesting requires --model pointing to the training directory.")
         with (args.model / "training.json").open(encoding="utf-8") as handle:
-            if json.load(handle)["signature"] != signature:
-                raise ValueError("The evaluation data and base config must match the frozen experiment.")
+            metadata = json.load(handle)
+        validate_policy_symbols(metadata.get("tickers"), settings.symbols)
+        if metadata["signature"] != signature:
+            raise ValueError("The evaluation data and base config must match the frozen experiment.")
+        from stable_baselines3 import PPO
+
         model = PPO.load(args.model / "ppo.zip", device="cpu")
 
+    instruments = load_instruments(args.dataset, settings.symbols)
+    steps = replay_window(args.dataset, settings, args.split)
     portfolio = Portfolio(instruments, settings)
     for index, interval in enumerate(steps):
         if model is None:
@@ -107,16 +111,12 @@ def positive(value: str) -> D:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    reference = commands.add_parser("reference", help="Fetch public Deribit spot metadata.")
-    reference.add_argument("--output", type=Path, required=True)
-    refdata = commands.add_parser("refdata", help="Resolve a ticker list and save its universe.")
-    refdata.add_argument("tickers", nargs="+", help="Deribit spot instrument names in portfolio order.")
+    refdata = commands.add_parser("refdata", aliases=["reference"], help="Save the Deribit spot catalog.")
     refdata.add_argument("--output", type=Path, required=True)
     dumper = commands.add_parser("capture", help="Record public spot books and trades into Parquet.")
     dumper.add_argument("--dataset", type=Path, required=True)
-    source = dumper.add_mutually_exclusive_group(required=True)
-    source.add_argument("--refdata", type=Path, help="Universe file from dsrl refdata.")
-    source.add_argument("--symbol", action="append", help="Resolve tickers at capture time.")
+    dumper.add_argument("--refdata", type=Path, required=True, help="Spot catalog from dsrl refdata.")
+    dumper.add_argument("--symbol", action="append", required=True, help="Ticker to record. Repeat for each ticker.")
     dumper.add_argument("--seconds", type=positive, default=D(60))
     candles = commands.add_parser("candles", help="Aggregate recorded trade prints to OHLCV.")
     candles.add_argument("--dataset", type=Path, required=True)
@@ -127,6 +127,8 @@ def main() -> None:
     for command in (setup, evaluate):
         command.add_argument("--dataset", type=Path, required=True)
         command.add_argument("--config", type=Path, required=True)
+        command.add_argument("--symbol", action="append", required=True,
+                             help="Ticker in portfolio order. Repeat for each ticker.")
     setup.add_argument("--model", type=Path, required=True)
     setup.add_argument("--timesteps", type=int, default=10_000)
     setup.add_argument("--seed", type=int, default=42)
@@ -142,15 +144,11 @@ def main() -> None:
             if args.output.exists():
                 raise ValueError("Choose a new filename for the reference snapshot.")
             data = reference_data()
-            if args.command == "refdata":
-                data = define_universe(data, args.tickers)
             write_json(args.output, data)
             result = {"instruments": len(data["instruments"]), "output": str(args.output)}
-            if args.command == "refdata":
-                result["tickers"] = [item["instrument_name"] for item in data["instruments"]]
         elif args.command == "capture":
-            metadata = (read_refdata(args.refdata) if args.refdata
-                        else define_universe(reference_data(), args.symbol))
+            catalog = read_refdata(args.refdata)
+            metadata = capture_refdata(catalog, args.symbol)
             result = capture(args.dataset, metadata, float(args.seconds))
         elif args.command == "candles":
             result = {"bars": export_candles(args.dataset, args.output, args.minutes),

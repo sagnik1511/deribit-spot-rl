@@ -1,4 +1,4 @@
-# Use the universe archived in the dataset and set these UTC windows to match it.
+# Pass portfolio tickers with --symbol and set these UTC windows to match the dataset.
 [splits]
 start = "2025-01-01T00:00:00Z"
 validation = "2025-01-04T00:00:00Z"

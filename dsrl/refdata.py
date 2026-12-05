@@ -1,4 +1,4 @@
-"""Deribit instrument discovery and the ordered ticker universe."""
+"""Deribit spot reference data and run-specific ticker selection."""
 
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -28,41 +28,37 @@ def read_refdata(path: Path, *, parse_float=float) -> dict:
         return json.load(handle, parse_float=parse_float)
 
 
-def define_universe(catalog: dict, tickers: list[str]) -> dict:
+def select_instruments(metadata: dict, tickers: list[str] | tuple[str, ...]) -> list[dict]:
     names = [ticker.strip().upper() for ticker in tickers]
     if not names or "" in names or len(set(names)) != len(names):
         raise ValueError("Choose at least one ticker and list each ticker once.")
-    by_name = {item["instrument_name"]: item for item in catalog["instruments"]}
+    by_name = {item["instrument_name"]: item for item in metadata["instruments"]
+               if item["kind"] == "spot"}
     unknown = [name for name in names if name not in by_name]
     if unknown:
-        raise ValueError(f"Unknown Deribit spot tickers: {', '.join(unknown)}.")
-    universe = {
+        raise ValueError(f"Deribit spot tickers missing from the instrument metadata: {', '.join(unknown)}.")
+    return [by_name[name] for name in names]
+
+
+def capture_refdata(catalog: dict, tickers: list[str]) -> dict:
+    instruments = select_instruments(catalog, tickers)
+    unavailable = [item["instrument_name"] for item in instruments if item.get("state") != "open"]
+    if unavailable:
+        raise ValueError(f"Spot tickers are not open in this catalog: {', '.join(unavailable)}.")
+    return {
         "universe_version": UNIVERSE_VERSION,
         "fetched_at": catalog["fetched_at"],
-        "instruments": [by_name[name] for name in names],
+        "instruments": instruments,
     }
-    universe_symbols(universe)
-    return universe
 
 
 def universe_symbols(universe: dict) -> tuple[str, ...]:
     if universe.get("universe_version") != UNIVERSE_VERSION:
-        raise ValueError("Expected a ticker universe created with dsrl refdata.")
+        raise ValueError("Expected selected instrument metadata archived with the capture.")
     instruments = universe["instruments"]
     names = tuple(item["instrument_name"] for item in instruments)
     if not names or len(set(names)) != len(names):
         raise ValueError("The refdata universe must contain unique tickers.")
-    unsupported = [
-        item["instrument_name"] for item in instruments
-        if (item["kind"] != "spot" or item.get("state") != "open"
-            or item.get("is_cbe_routed") or item.get("is_csr"))
-    ]
-    if unsupported:
-        raise ValueError(f"Select open, Deribit-native spot tickers: {', '.join(unsupported)}.")
-    validate_portfolio_pairs(
-        [item["base_currency"] for item in instruments],
-        [item["quote_currency"] for item in instruments],
-    )
     return names
 
 
@@ -73,13 +69,20 @@ def validate_portfolio_pairs(bases: list[str], quotes: list[str]) -> None:
         raise ValueError("Use distinct base currencies and a single common quote currency.")
 
 
-def replay_symbols(dataset: Path, configured: tuple[str, ...]) -> tuple[str, ...]:
+def replay_symbols(dataset: Path, requested: list[str] | tuple[str, ...] | None,
+                   configured: tuple[str, ...]) -> tuple[str, ...]:
     metadata = read_refdata(dataset / INSTRUMENTS_FILE, parse_float=Decimal)
-    if "universe_version" not in metadata:
-        if not configured:
-            raise ValueError("A legacy dataset needs [universe].symbols in its replay config.")
-        return configured
-    symbols = universe_symbols(metadata)
-    if configured and configured != symbols:
-        raise ValueError("Config [universe].symbols conflicts with the dataset refdata. Remove it.")
-    return symbols
+    tickers = requested
+    if tickers is None:
+        # Local scripts from before the CLI required explicit symbols still use these inputs.
+        tickers = configured or universe_symbols(metadata)
+    return tuple(item["instrument_name"] for item in select_instruments(metadata, tickers))
+
+
+def validate_policy_symbols(saved_tickers: list[str] | None, requested: tuple[str, ...]) -> None:
+    if not saved_tickers:
+        raise ValueError("This PPO checkpoint has no saved tickers. Retrain with explicit --symbol flags.")
+    if tuple(saved_tickers) != requested:
+        expected = ", ".join(saved_tickers)
+        actual = ", ".join(requested)
+        raise ValueError(f"PPO checkpoint requires this ticker order: {expected}. Received: {actual}.")

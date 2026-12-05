@@ -5,7 +5,7 @@ DSRL studies portfolio construction and rebalancing on Deribit spot markets. It 
 ## 1. Instrument universe and capture
 
 - Audit the existing history by instrument, date, timestamp type, feed resolution and gaps before selecting the research window.
-- Resolve an explicit, ordered list of tickers through `public/get_instruments` with `currency=any` and `kind=spot`. Archive the selected instrument metadata with the capture and use that universe for replay and PPO. Include base and quote currencies, market state, tick and quantity increments, and commission fields where available. Start with a small fixed set of books with a common quote currency.
+- Fetch the full spot catalog with `public/get_instruments` using `currency=any` and `kind=spot`. Include base and quote currencies, market state, tick and quantity increments, and commission fields where available. Require explicit tickers at capture time and archive their metadata with the events.
 - Capture initial snapshots, incremental book changes and trades. Retain exchange and receive timestamps, book sequence numbers and reconnect markers. Suppress fills on books with gaps until a new snapshot restores them.
 - Start with Parquet and Zstd. Keep trades available for OHLCV aggregation. Benchmark any alternative on the same recording using bytes per event, write throughput and replay speed.
 
@@ -19,6 +19,7 @@ DSRL studies portfolio construction and rebalancing on Deribit spot markets. It 
 ## 3. One PPO model
 
 - Define a chronological training, validation and test split before fitting. PPO interacts with the training replay. Select settings on validation and freeze one checkpoint and its feature definitions for the test period.
+- Require an explicit ordered ticker list for training and backtesting. Choose from the capture and use a common quote currency for the portfolio. Store the order with the checkpoint and check it on every evaluation.
 - Use trailing returns, volatility, spread, book depth or imbalance, current weights and cash. PPO outputs target allocations, including cash, with long-only balance and concentration constraints.
 - Reward the change in log portfolio value after fees and execution costs. Evaluate the frozen checkpoint and the two baselines on the same held-out window. Reuse the checkpoint for latency and fee sensitivity scenarios.
 - Save the resolved settings, dataset fingerprint, decisions, order and fill logs, and net return, maximum drawdown, turnover and fill statistics.
@@ -26,7 +27,7 @@ DSRL studies portfolio construction and rebalancing on Deribit spot markets. It 
 ## 4. Explainability and C++ live paper simulation
 
 - Record inputs, target weights and market outcomes. Extract a shallow tree or explicit rules from training and validation decisions. Freeze the rules before testing and compare both policy agreement and economic performance.
-- Port the rules to C++ and check decision and fill parity on a shared recording. Then switch the input to live public data. Measure p50 and p99 receive-to-decision latency separately from the arrival cadence of the feed.
+- Port the rules to C++ and check decision and fill parity on a shared recording. Require an explicit symbol list for the live simulator and check it against the backtested strategy's ticker order before subscribing to live public data. Measure p50 and p99 receive-to-decision latency separately from the arrival cadence of the feed.
 - Keep a paper P&L and exposure report. Track stale books, skipped decisions and the gap between the quoted and simulated execution prices.
 
 ## First implementation milestone

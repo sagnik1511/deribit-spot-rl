@@ -9,7 +9,7 @@ import pyarrow.parquet as pq
 from dsrl.candles import export_candles
 from dsrl.portfolio import action_weights, baseline, Order, Portfolio
 from dsrl.replay import Book, D, load_instruments, Quote, replay_window, Settings
-from tests.fixture import create_fixture
+from tests.fixture import SYMBOLS, create_fixture
 
 
 class ReplayTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class ReplayTests(unittest.TestCase):
         root = Path(cls.temp.name)
         cls.dataset, cls.config = root / "events", root / "replay.toml"
         create_fixture(cls.dataset, cls.config)
-        cls.settings = Settings.load(cls.config, cls.dataset)
+        cls.settings = Settings.load(cls.config, cls.dataset, SYMBOLS)
         cls.instruments = load_instruments(cls.dataset, cls.settings.symbols)
 
     def test_gap_invalidates_until_new_snapshot(self):
