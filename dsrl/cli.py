@@ -9,6 +9,7 @@ import json
 import logging
 from pathlib import Path
 from time import perf_counter, time_ns
+import tomllib
 from urllib.error import URLError
 
 from .alphas import DEFAULT_ALPHA, get_alpha
@@ -19,7 +20,7 @@ from .data import (
 )
 from .experiment import (
     ARTIFACT_FORMATS, MODEL_ALGORITHMS, POLICIES, ModelSpec, TrainingExperiment, checkpoint_algorithm,
-    execution_report, load_experiment, utc_time, validate_seed,
+    execution_report, load_experiment, training_options, utc_time, validate_seed,
 )
 from .market_db import DEFAULT_MARKET_DB, ingest, query
 from .portfolio import Portfolio, baseline
@@ -67,23 +68,29 @@ def experiment_signature(dataset: Path, config: Path, end_ns: int | None = None,
 
 
 def training(args) -> dict:
-    if args.timesteps < 1:
-        raise ValueError("Training timesteps must be positive.")
-    model_dir = args.model
+    with args.config.open("rb") as handle:
+        raw = tomllib.load(handle)
+    episodes, seed, offline = training_options(raw, args.config)
+    if args.seed is not None:
+        seed = validate_seed(args.seed)
+    spec = ModelSpec.load(raw)
     settings = Settings.load(args.config, args.dataset, args.symbol)
     reference, refdata_hash = replay_reference(args.dataset, settings.symbols)
     instruments = instrument_specs(reference, settings.cash)
     steps = replay_window(args.dataset, settings, "train")
+    validation = replay_window(args.dataset, settings, "validation")
     signature = experiment_signature(args.dataset, args.config, settings.end, refdata_hash=refdata_hash)
-    _, result = train_checkpoint(model_dir, steps, instruments, settings, signature,
-                                 args.timesteps, args.seed, experiment_id=args.config.stem)
+    _, result = train_checkpoint(
+        args.model, steps, instruments, settings, signature, episodes, seed,
+        experiment_id=args.config.stem, spec=spec, validation_steps=validation, offline_checkpoint=offline,
+    )
     return training_summary(result)
 
 
-def train_checkpoint(model_dir, steps, instruments, settings, signature, timesteps, seed, *,
-                     experiment_id, alpha=DEFAULT_ALPHA, spec=ModelSpec(), episodes=None,
-                     validation_steps=None, offline_checkpoint=None):
-    from .learning import PortfolioEnv, save_checkpoint, train, train_episodes
+def train_checkpoint(model_dir, steps, instruments, settings, signature, episodes, seed, *,
+                     experiment_id, validation_steps, alpha=DEFAULT_ALPHA, spec=ModelSpec(),
+                     offline_checkpoint=None):
+    from .learning import PortfolioEnv, train_episodes
 
     initial_path = None
     if offline_checkpoint is not None:
@@ -104,20 +111,18 @@ def train_checkpoint(model_dir, steps, instruments, settings, signature, timeste
     orders_dir = Path("experiments").resolve() / experiment_id / "logs" / "orders"
     orders_dir.mkdir(parents=True, exist_ok=True)
     orders_log = orders_dir / f"train-{time_ns()}.jsonl"
-    requested_steps = timesteps if episodes is None else episodes * len(steps)
     result = {"signature": signature, "tickers": settings.symbols, "seed": seed,
               "alpha": alpha, "model": asdict(spec), "decision_ms": settings.decision_ms,
               "training_intervals": len(steps), "orders_log": str(orders_log),
-              "requested_timesteps": requested_steps}
+              "validation_currency": Portfolio(instruments, settings).valuation_currency}
+    if initial_path is not None:
+        result["initial_offline_checkpoint"] = str(initial_path)
 
-    def progress(actual_steps, details):
-        result.update(
-            completed_episodes=logger.completed,
-            elapsed_seconds=round(perf_counter() - logger.started, 3),
-            last_episode_pnl=logger.last_pnl, pnl_currency=logger.last_currency,
-            actual_timesteps=actual_steps,
-            **details,
-        )
+    def progress(details):
+        completed = details["completed_episodes"]
+        if completed > result.get("completed_episodes", 0):
+            result.update(last_episode_pnl=logger.last_pnl, pnl_currency=logger.last_currency)
+        result.update(details, elapsed_seconds=round(perf_counter() - logger.started, 3))
         pending = model_dir / "training.pending.json"
         write_json(pending, result)
         pending.replace(model_dir / "training.json")
@@ -130,23 +135,14 @@ def train_checkpoint(model_dir, steps, instruments, settings, signature, timeste
           orders_log.open("x", encoding="utf-8") as order_stream):
         logger = EpisodeLogger(stream, order_stream)
         env = PortfolioEnv(steps, instruments, settings, alpha, logger=logger)
-        if episodes is None:
-            model = train(env, timesteps, seed, spec)
-            save_checkpoint(model, model_dir / spec.checkpoint_name)
-            progress(model.num_timesteps, {})
-        else:
-            result["validation_currency"] = Portfolio(instruments, settings).valuation_currency
-            if initial_path is not None:
-                result["initial_offline_checkpoint"] = str(initial_path)
-            model = train_episodes(env, episodes, seed, spec, model_dir, validation_pnl,
-                                   initial_path, progress)
-            progress(result["actual_timesteps"], {})
+        model = train_episodes(env, episodes, seed, spec, model_dir, validation_pnl,
+                               initial_path, progress)
     return model, result
 
 
 def training_summary(result):
-    keys = ("elapsed_seconds", "completed_episodes", "actual_timesteps",
-            "last_episode_pnl", "pnl_currency")
+    keys = ("elapsed_seconds", "requested_episodes", "completed_episodes",
+            "last_episode_pnl", "pnl_currency", "interrupted")
     return {key: result[key] for key in keys if key in result}
 
 
@@ -247,7 +243,7 @@ def run_training_experiment(args, experiment, output, first, last, stage) -> dic
     if stage != "all":
         windows = {stage: windows[stage]}
     replay_windows = windows
-    if stage == "train" and experiment.episodes is not None:
+    if stage == "train":
         replay_windows = {**windows, "validation": settings.windows()["validation"]}
     for split, (start, end) in replay_windows.items():
         if end - start < settings.decision_ms * MS:
@@ -271,14 +267,8 @@ def run_training_experiment(args, experiment, output, first, last, stage) -> dic
         "splits": {split: window_report(start, end, steps[split], settings.symbols)
                    for split, (start, end) in replay_windows.items()},
         "execution": execution_report(settings),
-        "training": {"seed": experiment.seed},
+        "training": {"seed": experiment.seed, "requested_episodes": experiment.episodes},
     }
-    if experiment.episodes is None:
-        result["training"]["requested_timesteps"] = experiment.timesteps
-    else:
-        result["training"]["requested_episodes"] = experiment.episodes
-        if "train" in steps:
-            result["training"]["requested_timesteps"] = experiment.episodes * len(steps["train"])
     if args.check:
         return result
     destinations = [model_dir if split == "train" else output / split for split in windows]
@@ -291,16 +281,13 @@ def run_training_experiment(args, experiment, output, first, last, stage) -> dic
     signature = experiment_signature(experiment.dataset, args.config, settings.end,
                                      refdata_hash=refdata_hash)
     if "train" in steps:
-        options = {}
-        if experiment.episodes is not None:
-            options = {"episodes": experiment.episodes, "validation_steps": steps["validation"],
-                       "offline_checkpoint": experiment.offline_checkpoint}
         model, result["training"] = train_checkpoint(
             model_dir, steps["train"], instruments, settings, signature,
-            experiment.timesteps, experiment.seed, experiment_id=experiment.experiment_id,
-            alpha=experiment.alpha, spec=experiment.model, **options,
+            experiment.episodes, experiment.seed, experiment_id=experiment.experiment_id,
+            alpha=experiment.alpha, spec=experiment.model, validation_steps=steps["validation"],
+            offline_checkpoint=experiment.offline_checkpoint,
         )
-        if stage == "train":
+        if stage == "train" or result["training"].get("interrupted"):
             return training_summary(result["training"])
     else:
         checkpoint_path = model_dir / "training.json"
@@ -445,7 +432,7 @@ def main() -> None:
     candles.add_argument("--dataset", type=Path, required=True)
     candles.add_argument("--output", type=Path, required=True)
     candles.add_argument("--minutes", type=int, default=1)
-    setup = commands.add_parser("train", help="Train and save one PPO checkpoint.")
+    setup = commands.add_parser("train", help="Train for the episode count in the TOML file.")
     evaluate = commands.add_parser("backtest", help="Evaluate a baseline or frozen model checkpoint.")
     for command in (setup, evaluate):
         command.add_argument("--dataset", type=Path, required=True)
@@ -453,8 +440,7 @@ def main() -> None:
         command.add_argument("--symbol", action="append", required=True,
                              help="Ticker in portfolio order. Repeat for each ticker.")
     setup.add_argument("--model", type=Path, required=True)
-    setup.add_argument("--timesteps", type=int, default=10_000)
-    setup.add_argument("--seed", type=int, default=42)
+    setup.add_argument("--seed", type=int, help="Override [training].seed for this run.")
     evaluate.add_argument("--model", type=Path)
     evaluate.add_argument("--policy", choices=POLICIES, required=True)
     evaluate.add_argument("--split", choices=("train", "validation", "test"), required=True)
@@ -501,9 +487,13 @@ def main() -> None:
             result = run_experiment(args)
         else:
             result = backtest(args)
+    except KeyboardInterrupt:
+        raise SystemExit(130)
     except (ImportError, InvalidOperation, KeyError, OSError, ValueError, URLError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
+    if result.get("interrupted"):
+        raise SystemExit(130)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,16 @@
+[project]
+site_name = "DSRL"
+site_description = "Deribit spot portfolio research and local simulation"
+docs_dir = "docs"
+site_dir = "site"
+dev_addr = "127.0.0.1:8501"
+nav = [
+    { "Overview" = "index.md" },
+    { "Experiment parameters" = "parameters.md" },
+    { "Paper-only execution" = "paper-only.md" },
+    { "Running DSRL" = "running.md" },
+    { "Command reference" = "command-reference.md" },
+    { "Replay and policies" = "replay-and-policy.md" },
+    { "Data formats" = "data-formats.md" },
+    { "Architecture" = "architecture.md" },
+]

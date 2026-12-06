@@ -6,6 +6,8 @@ DSRL studies portfolio construction and rebalancing on Deribit spot markets. It 
 - **Simulation** — Replay recorded books in receive-time order with configurable latency, depth, fees, and settlement balances.
 - **Experiments** — Select PPO, A2C, SAC, or TD3 and set training, validation, and test windows in one TOML file. Episode-based training keeps a frozen checkpoint and promotes the latest candidate when its validation P&L improves.
 
+See the [paper-only execution rules](docs/paper-only.md).
+
 ## Quick start
 
 Use Python 3.11 or later. The `ppo` extra installs Stable-Baselines3 and supports all four algorithms.
@@ -36,7 +38,7 @@ The recorder prints the capture directory and refreshes the Deribit spot catalog
 
 ## Documentation
 
-- [Running guide](docs/running.md) and [command reference](docs/command-reference.md)
+- [Experiment parameters](docs/parameters.md), [running guide](docs/running.md), and [command reference](docs/command-reference.md)
 - [Architecture](docs/architecture.md), [data formats](docs/data-formats.md), and [replay and policies](docs/replay-and-policy.md)
 - [Research plan](plan.md) and [MIT license](LICENSE)
 

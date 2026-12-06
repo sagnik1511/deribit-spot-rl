@@ -9,7 +9,7 @@ from stable_baselines3 import A2C, PPO, SAC, TD3
 from stable_baselines3.common.noise import NormalActionNoise
 
 from .alphas import DEFAULT_ALPHA, get_alpha
-from .experiment import OFF_POLICY_ALGORITHMS, ModelSpec
+from .experiment import OFF_POLICY_ALGORITHMS
 from .portfolio import Portfolio
 
 
@@ -90,12 +90,6 @@ def model_options(spec, seed, environment):
     return options
 
 
-def train(environment: PortfolioEnv, timesteps: int, seed: int, spec=ModelSpec()):
-    model = ALGORITHMS[spec.algorithm](spec.policy, environment, **model_options(spec, seed, environment))
-    model.learn(total_timesteps=timesteps)
-    return model
-
-
 def load_checkpoint(path, algorithm, *, device="cpu"):
     return ALGORITHMS[algorithm].load(path, device=device)
 
@@ -120,33 +114,43 @@ def train_episodes(env, episodes, seed, spec, directory, score, initial_path, pr
     best = score(candidate)
     selected_episode = 0
     save_checkpoint(candidate, offline)
-    with selection.open("w", encoding="utf-8") as log:
-        for episode in range(1, episodes + 1):
-            candidate.learn(total_timesteps=len(env.steps), reset_num_timesteps=episode == 1)
-            pnl = score(candidate)
-            previous_best = best
-            promoted = pnl > best
-            save_checkpoint(candidate, online)
-            if promoted:
-                save_checkpoint(candidate, offline)
-                best = pnl
-                selected_episode = episode
-            record = {
-                "episode": episode,
-                "candidate_validation_pnl": str(pnl),
-                "previous_offline_validation_pnl": str(previous_best),
-                "offline_validation_pnl": str(best),
-                "promoted": promoted,
-            }
-            log.write(json.dumps(record) + "\n")
-            log.flush()
-            progress(candidate.num_timesteps, {
-                "requested_episodes": episodes,
-                "selected_episode": selected_episode,
-                "offline_validation_pnl": str(best),
-                "online_validation_pnl": str(pnl),
-                "online_checkpoint": str(online),
-                "selection_log": str(selection),
-            })
+    save_checkpoint(candidate, online)
+    state = {
+        "requested_episodes": episodes,
+        "completed_episodes": 0,
+        "selected_episode": selected_episode,
+        "offline_validation_pnl": str(best),
+        "online_validation_pnl": str(best),
+        "online_checkpoint": str(online),
+        "selection_log": str(selection),
+        "interrupted": False,
+    }
+    progress(state)
+    try:
+        with selection.open("w", encoding="utf-8") as log:
+            for episode in range(1, episodes + 1):
+                candidate.learn(total_timesteps=len(env.steps), reset_num_timesteps=episode == 1)
+                pnl = score(candidate)
+                previous_best = best
+                promoted = pnl > best
+                save_checkpoint(candidate, online)
+                if promoted:
+                    save_checkpoint(candidate, offline)
+                    best = pnl
+                    selected_episode = episode
+                record = {
+                    "episode": episode,
+                    "candidate_validation_pnl": str(pnl),
+                    "previous_offline_validation_pnl": str(previous_best),
+                    "offline_validation_pnl": str(best),
+                    "promoted": promoted,
+                }
+                log.write(json.dumps(record) + "\n")
+                log.flush()
+                state.update(completed_episodes=episode, selected_episode=selected_episode,
+                             offline_validation_pnl=str(best), online_validation_pnl=str(pnl))
+                progress(state)
+    except KeyboardInterrupt:
+        progress({**state, "interrupted": True})
 
     return load_checkpoint(offline, spec.algorithm, device=spec.device)

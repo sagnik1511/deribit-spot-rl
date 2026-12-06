@@ -5,6 +5,10 @@ validation = "2025-01-04T00:00:00Z"
 test = "2025-01-05T00:00:00Z"
 end = "2025-01-06T00:00:00Z"
 
+[training]
+episodes = 20
+seed = 42
+
 [execution]
 initial_cash = "10000"
 decision_ms = 60000

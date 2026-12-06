@@ -29,16 +29,16 @@ During training, `PortfolioEnv` feeds replay observations and rewards to Stable-
 
 | Module | Owns |
 | --- | --- |
-| [`dsrl/cli.py`](../dsrl/cli.py) | Command parsing, experiment signatures, training and evaluation orchestration, and report files. |
-| [`dsrl/refdata.py`](../dsrl/refdata.py) | Public Deribit instrument discovery, ticker normalization, capture selection, and portfolio pair constraints. |
-| [`dsrl/refdata_store.py`](../dsrl/refdata_store.py) | MongoDB connection, field-level revisions, and point-in-time reconstruction. |
-| [`dsrl/data.py`](../dsrl/data.py) | Feed subscriptions, normalization, reconnects, hourly rollover, Parquet schemas and readers, and capture paths. |
-| [`dsrl/orderbook.py`](../dsrl/orderbook.py) | Shared sequence-aware book reconstruction, price levels, freshness checks, and rollover snapshots. |
-| [`dsrl/candles.py`](../dsrl/candles.py) | Trade deduplication and exchange-clock OHLCV aggregation. |
-| [`dsrl/replay.py`](../dsrl/replay.py) | TOML settings, instrument rules, chronological replay, snapshots, and market features. |
-| [`dsrl/portfolio.py`](../dsrl/portfolio.py) | Target weights, order sizing, simulated execution, ledger, reward, baselines, and metrics. |
-| [`dsrl/learning.py`](../dsrl/learning.py) | Gymnasium environment and Stable-Baselines3 training entry points. |
-| [`dsrl/__main__.py`](../dsrl/__main__.py) | Dispatches `python -m dsrl` to the same parser as the installed CLI. |
+| `dsrl/cli.py` | Command parsing, experiment signatures, training and evaluation orchestration, and report files. |
+| `dsrl/refdata.py` | Public Deribit instrument discovery, ticker normalization, capture selection, and portfolio pair constraints. |
+| `dsrl/refdata_store.py` | MongoDB connection, field-level revisions, and point-in-time reconstruction. |
+| `dsrl/data.py` | Feed subscriptions, normalization, reconnects, hourly rollover, Parquet schemas and readers, and capture paths. |
+| `dsrl/orderbook.py` | Shared sequence-aware book reconstruction, price levels, freshness checks, and rollover snapshots. |
+| `dsrl/candles.py` | Trade deduplication and exchange-clock OHLCV aggregation. |
+| `dsrl/replay.py` | TOML settings, instrument rules, chronological replay, snapshots, and market features. |
+| `dsrl/portfolio.py` | Target weights, order sizing, simulated execution, ledger, reward, baselines, and metrics. |
+| `dsrl/learning.py` | Gymnasium environment and Stable-Baselines3 training entry points. |
+| `dsrl/__main__.py` | Dispatches `python -m dsrl` to the same parser as the installed CLI. |
 
 ## Clock and symbol contracts
 
@@ -52,9 +52,9 @@ During training, `PortfolioEnv` feeds replay observations and rewards to Stable-
 
 | Change | Relevant tests |
 | --- | --- |
-| Capture naming, rollover state, partial publication, or older formats | [Hourly capture tests](../tests/test_hourly_capture.py) |
-| Catalog selection, routing, or replay symbol order | [Refdata tests](../tests/test_refdata.py) |
-| MongoDB revision updates or as-of reads | [Refdata store tests](../tests/test_refdata_store.py) |
-| Causal execution, stale books, accounting, or candle output | [Replay tests](../tests/test_replay.py) |
+| Capture naming, rollover state, partial publication, or older formats | `tests/test_hourly_capture.py` |
+| Catalog selection, routing, or replay symbol order | `tests/test_refdata.py` |
+| MongoDB revision updates or as-of reads | `tests/test_refdata_store.py` |
+| Causal execution, stale books, accounting, or candle output | `tests/test_replay.py` |
 
 The test suite uses controlled recordings and mocked reference data. It can run without a public feed or a MongoDB process. The [synthetic smoke run](running.md#verify-the-pipeline-on-a-synthetic-recording) also trains and evaluates one checkpoint.

@@ -104,6 +104,28 @@ def validate_seed(seed: int) -> int:
     return seed
 
 
+def training_options(raw: dict, filename: Path):
+    training = raw.get("training", {})
+    if not isinstance(training, dict):
+        raise ValueError("Use a [training] TOML table.")
+    if "timesteps" in training:
+        raise ValueError("Replace [training].timesteps with [training].episodes.")
+    unknown = training.keys() - {"episodes", "offline_checkpoint", "seed"}
+    if unknown:
+        raise ValueError(f"Unknown [training] options: {', '.join(sorted(unknown))}.")
+    episodes = training.get("episodes")
+    if type(episodes) is not int or episodes < 1:
+        raise ValueError("[training].episodes must be a positive integer.")
+    seed = validate_seed(training.get("seed", 42))
+    checkpoint = None
+    if "offline_checkpoint" in training:
+        value = training["offline_checkpoint"]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("[training].offline_checkpoint must be a model directory path.")
+        checkpoint = (filename.resolve().parent / value).resolve()
+    return episodes, seed, checkpoint
+
+
 @dataclass(frozen=True)
 class TrainingExperiment:
     experiment_id: str
@@ -114,39 +136,17 @@ class TrainingExperiment:
     model: ModelSpec
     alpha: str
     model_dir: str
-    timesteps: int | None
-    episodes: int | None
+    episodes: int
     offline_checkpoint: Path | None
     seed: int
 
     @classmethod
     def load(cls, filename: Path, raw: dict):
         experiment = raw["experiment"]
-        training = raw["training"]
-        if not isinstance(experiment, dict) or not isinstance(training, dict):
-            raise ValueError("Use [experiment] and [training] TOML tables.")
-        unknown = training.keys() - {"timesteps", "episodes", "offline_checkpoint", "seed"}
-        if unknown:
-            raise ValueError(f"Unknown [training] options: {', '.join(sorted(unknown))}.")
-        episodes = training.get("episodes")
-        if "episodes" in training and "timesteps" in training:
-            raise ValueError("Set either [training].episodes or [training].timesteps.")
-        if episodes is not None and (type(episodes) is not int or episodes < 1):
-            raise ValueError("[training].episodes must be a positive integer.")
-        if "offline_checkpoint" in training and episodes is None:
-            raise ValueError("[training].offline_checkpoint requires episodes.")
-        timesteps = training.get("timesteps", 10_000) if episodes is None else None
-        seed = validate_seed(training.get("seed", 42))
-        if episodes is None and (type(timesteps) is not int or timesteps < 1):
-            raise ValueError("[training].timesteps must be a positive integer.")
-
+        if not isinstance(experiment, dict):
+            raise ValueError("Use an [experiment] TOML table.")
+        episodes, seed, offline_checkpoint = training_options(raw, filename)
         base = filename.resolve().parent
-        offline_checkpoint = None
-        if "offline_checkpoint" in training:
-            value = training["offline_checkpoint"]
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError("[training].offline_checkpoint must be a model directory path.")
-            offline_checkpoint = (base / value).resolve()
         dataset = experiment_path(base, experiment, "dataset")
         artifacts = config_table(raw, "artifacts", {**ARTIFACT_FORMATS, "directory": "", "model_dir": ""})
         output = (experiment_path(base, artifacts, "directory") if "directory" in artifacts
@@ -183,7 +183,7 @@ class TrainingExperiment:
                 or "\\" in experiment_id):
             raise ValueError("[experiment].id must be a single directory name.")
         return cls(experiment_id, dataset, output, settings, policies, model, alpha,
-                   model_dir, timesteps, episodes, offline_checkpoint, seed)
+                   model_dir, episodes, offline_checkpoint, seed)
 
 
 @dataclass(frozen=True)

@@ -68,7 +68,7 @@ For a running capture, start `db-ingest --follow` in another terminal. It import
 
 ## Verify the pipeline on a synthetic recording
 
-The [portfolio example](../experiments/portfolio.example.toml) trains one small checkpoint and compares it with both baselines. The fixture includes its own instrument metadata.
+The `experiments/portfolio.example.toml` trains one small checkpoint and compares it with both baselines. The fixture includes its own instrument metadata.
 
 ```sh
 .venv/bin/python -m tests.fixture --dataset data/demo --config data/demo-replay.toml
@@ -80,7 +80,7 @@ The comparison is in `runs/portfolio-demo/comparison.json`. Use the [experiment 
 
 ## Evaluate a real capture
 
-1. Copy [portfolio.example.toml](../experiments/portfolio.example.toml) within `experiments/` and set the dataset and ordered symbols.
+1. Copy `experiments/portfolio.example.toml` within `experiments/` and set the dataset and ordered symbols.
 2. Set chronological training, validation, and test boundaries in `[splits]`. Each split needs at least one decision interval and usable books for all selected symbols at its start. Set the test end within finalized data or use `capture_end`.
 3. Set the model in `[model]`, the training budget in `[training]`, and the execution assumptions in `[execution]`. Set a new results directory in `[artifacts]`. All config paths are relative to the TOML.
 4. Run `dsrl experiment --config <file> --check` to verify coverage. Use the same command without `--check` to train and evaluate. To run the stages individually, add `--stage train`, `--stage validation`, or `--stage test`.
@@ -89,7 +89,7 @@ Use validation to assess the setup before opening the final test window. For lat
 
 ## Evaluate a saved model on a new capture
 
-The [frozen example](../experiments/frozen.example.toml) replays the demo checkpoint after the training example completes. For a different recording, copy the file and set its dataset, model directory, original training TOML, ordered symbols, and evaluation window.
+The `experiments/frozen.example.toml` replays the demo checkpoint after the training example completes. For a different recording, copy the file and set its dataset, model directory, original training TOML, ordered symbols, and evaluation window.
 
 ```sh
 .venv/bin/dsrl experiment --config experiments/frozen.example.toml --check
@@ -112,6 +112,15 @@ The check reports recording bounds and quote coverage. Use a new output director
 | `No complete market recording covers` the split | Check that the recording begins by the split start and reaches its final valuation. Shorten the analysis window or collect more data. |
 | MongoDB refdata is missing at capture start | Use the database with the original history. A catalog seeded after capture start cannot supply an earlier observation. |
 | Model ticker or experiment signature mismatch | Match the checkpoint's ticker order, dataset, and original TOML bytes. Fee and latency multipliers are the supported evaluation overrides. |
+
+## Preview the documentation
+
+```sh
+.venv/bin/python -m pip install -e '.[docs]'
+.venv/bin/zensical serve
+```
+
+Open [the local documentation site](http://127.0.0.1:8501/). The address is set in `zensical.toml`.
 
 ## Development checks
 

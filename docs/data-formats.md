@@ -86,7 +86,7 @@ For current capture runs, replay reconstructs only the requested tickers from Mo
 | `<model>/<algorithm>.zip` | The selected Stable-Baselines3 checkpoint. |
 | `<model>/online.zip` | The last candidate checkpoint from episode-based training. |
 | `<model>/selection.jsonl` | Validation comparisons and promotions from episode-based training. |
-| `<model>/training.json` | Experiment signature, ordered tickers, seed, training interval count, and requested and actual timesteps. |
+| `<model>/training.json` | Experiment signature, ordered tickers, seed, episode length, requested and completed episodes, and interruption status. |
 | `<output>/decisions.jsonl` | One row per decision with `decision_ns`, `valuation_ns`, observation vector, target weights, holdings, cash, marked portfolio value, and reward. Target weights are null after equal-weight's single rebalance. |
 | `<output>/orders.csv` | One row per simulated order with symbol, side, decision and arrival times, requested and filled quantities, limit, VWAP, notional, fee, and status. VWAP is empty when the order receives no fill. |
 | `<output>/summary.json` | Policy, ticker order, split, signature, interval count, effective fees and latency, and performance and fill metrics. |

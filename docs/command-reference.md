@@ -52,11 +52,11 @@ The recorder prints the run path at startup. At finish it reports the dataset pa
 | Option | Commands | Behavior |
 | --- | --- | --- |
 | `--dataset DIR` | Both | A capture run or a supported legacy dataset. |
-| `--config FILE` | Both | TOML with chronological boundaries and execution settings. |
+| `--config FILE` | Both | TOML with chronological boundaries and execution settings. Training also requires an episode count. |
 | `--symbol TICKER` | Both | Required and repeatable, in portfolio order. |
 | `--model DIR` | Both | A new directory for training. For a learned policy, the directory containing the saved checkpoint and training metadata. |
-| `--timesteps N` | Train | Positive requested PPO timesteps, default 10,000. Training metadata reports the actual count, which can round up to a rollout boundary. |
-| `--seed N` | Train | PPO seed, default 42. |
+| `[training].episodes` | Train | Required positive count of complete episodes in the config file. |
+| `--seed N` | Train | Override the seed stored in the TOML. |
 | `--policy NAME` | Backtest | Required. Choose `equal-weight`, `momentum`, `ppo`, `a2c`, `sac`, or `td3`. |
 | `--split NAME` | Backtest | Required. Choose `train`, `validation`, or `test`. |
 | `--output DIR` | Backtest | Required new directory for the reports. |
@@ -74,7 +74,7 @@ The recorder prints the run path at startup. At finish it reports the dataset pa
 | --- | --- |
 | `[experiment]` | Finalized `dataset`, ordered `symbols`, and registered `alpha` key |
 | `[splits]` | The four chronological boundaries in the recording |
-| `[training]` | `episodes` or `timesteps`, plus `seed` |
+| `[training]` | `episodes`, optional `seed` and prior offline checkpoint |
 | `[validation]`, `[test]` | The selected model and any baselines to run on each held-out split |
 | `[model]` | Algorithm (`ppo`, `a2c`, `sac`, or `td3`), SB3 policy, device, and algorithm-specific options |
 | `[execution]` | Portfolio and simulated execution parameters |
@@ -90,7 +90,7 @@ Training prints one line per completed episode with episode duration, total elap
 
 Individual training orders are streamed to `experiments/<exp_id>/logs/orders/train-<timestamp_ns>.jsonl` relative to the working directory. `<exp_id>` is the config filename stem by default and can be set with `[experiment].id`. Each row has the episode, step, fill quantity and status, prices, and fees in the native quote currency and converted with the configured rate. The converted price currency and P&L use USDT where a rate is available. `model/training.json` records the exact order log path.
 
-Set `[training].episodes` instead of `timesteps` to train for an exact number of complete training-window replays. After each episode, the online candidate is evaluated deterministically on the validation window. The offline checkpoint is replaced only when the candidate produces strictly higher net validation P&L under the same simulation settings. The test window is evaluated separately with the selected offline checkpoint.
+Set `[training].episodes` for the number of complete training-window replays. Press Ctrl-C to stop early and keep the last saved checkpoints. After each episode, the online candidate is evaluated deterministically on the validation window. The offline checkpoint is replaced only when the candidate produces strictly higher net validation P&L under the same simulation settings. The test window is evaluated separately with the selected offline checkpoint.
 
 The best offline checkpoint is `model/<algorithm>.zip`, the latest candidate is `model/online.zip`, and `model/selection.jsonl` records every comparison and promotion. An optional `[training].offline_checkpoint` points to a previous model directory to seed both models. Otherwise the model starts with its initial weights. Warm starts require the same algorithm.
 
@@ -100,7 +100,7 @@ The alpha key selects a model input and output format independently of the artif
 
 Mixed-quote experiments can hold separate cash balances with the optional `[cash]` table. Set their initial shares in `[cash].allocations` and their fixed values in `[cash].rates`, expressed in `valuation_currency`. Fills and fees settle in each instrument's native quote currency. The rates value the portfolio and its aggregated performance, with no simulated conversion between balances. `alpha-spot-multi-quote-v1` adds the per-currency cash weights in alphabetical currency order to the observation.
 
-To change algorithms, copy the [portfolio template](../experiments/portfolio.example.toml), set `[model].algorithm`, and use these options.
+To change algorithms, copy the `experiments/portfolio.example.toml`, set `[model].algorithm`, and use these options.
 
 | Algorithm | Model options |
 | --- | --- |
@@ -125,7 +125,7 @@ Set the timezone-aware inclusive `start` and exclusive `end` in `[window]`. The 
 
 ## Training TOML
 
-Set the boundaries to the timestamps in the actual recording. The values in [config.example.toml](../config.example.toml) are examples. All four boundaries and the execution fields below are required in current experiment configs.
+Set the boundaries to the timestamps in the actual recording. The values in `config.example.toml` are examples. All four boundaries and the execution fields below are required in current experiment configs.
 
 | Field in `[splits]` | Meaning |
 | --- | --- |

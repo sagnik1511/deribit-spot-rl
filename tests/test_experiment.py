@@ -89,7 +89,7 @@ end = "{end}"
         with self.assertRaisesRegex(ValueError, "PPO checkpoint requires this ticker order"):
             run_experiment(Namespace(config=config, check=True, output=None))
 
-    def training_config(self, training="timesteps = 128", validation=None):
+    def training_config(self, training="episodes = 2", validation=None):
         config, output = self.config()
         original = (self.root / "training.toml").read_text()
         if validation is not None:
@@ -182,7 +182,7 @@ learning_starts = 8
         result = run_experiment(train_args)
         self.assertEqual(set(result["splits"]), {"train", "validation"})
         self.assertEqual(result["training"]["requested_episodes"], 3)
-        self.assertEqual(result["training"]["requested_timesteps"], 72)
+        self.assertEqual(result["splits"]["train"]["intervals"], 24)
         self.assertFalse(output.exists())
 
         experiment = load_experiment(config)
@@ -191,12 +191,13 @@ learning_starts = 8
 
     def test_training_experiment_rejects_invalid_settings_and_boundaries(self):
         for training, validation, message in (
-            ("timesteps = 0", None, "timesteps must be a positive integer"),
+            ("timesteps = 8192", None, "Replace .*timesteps"),
             ("episodes = 0", None, "episodes must be a positive integer"),
-            ("episodes = 2\ntimesteps = 128", None, "either"),
-            ("seed = -1", None, "seed must be an integer"),
-            ("", "0", "Split timestamps must include a time zone"),
-            ("", '"2025-01-01T00:00:30Z"', "train split must contain"),
+
+            ("", None, "episodes must be a positive integer"),
+            ("episodes = 1\nseed = -1", None, "seed must be an integer"),
+            ("episodes = 1", "0", "Split timestamps must include a time zone"),
+            ("episodes = 1", '"2025-01-01T00:00:30Z"', "train split must contain"),
         ):
             with self.subTest(training=training, validation=validation):
                 config, output = self.training_config(training, validation)
@@ -241,7 +242,7 @@ model_dir = "checkpoint"
         model.predict.return_value = (np.array([0.0]), None)
 
         def save_checkpoint(model_dir, steps, instruments, settings, signature, *args,
-                            experiment_id, alpha, spec):
+                            experiment_id, alpha, spec, validation_steps, offline_checkpoint):
             self.assertEqual(experiment_id, config.stem)
             self.assertEqual(len(steps), 24)
             self.assertEqual((spec.n_steps, spec.batch_size), (32, 16))
